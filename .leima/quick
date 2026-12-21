@@ -1,4 +1,4 @@
-# Paja's quick checks: the ones in .paja/checks cheap enough to run each time a builder stops,
+# Paja's quick checks: the ones in .leima/checks cheap enough to run each time a builder stops,
 # one shell command per line. Mestari reads this file from main, never from the branch under
 # review; a failure sends the builder back to fix it (docs/design/workflow.md).
 cargo fmt --all --check

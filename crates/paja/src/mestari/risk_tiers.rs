@@ -1,13 +1,13 @@
-//! Every source file is placed in a risk tier on purpose: in `.paja/high-risk`, or in the list
+//! Every source file is placed in a risk tier on purpose: in `.leima/high-risk`, or in the list
 //! here of the files reviewed at standard risk. High risk itself, so the list can't grow at
-//! standard risk. Every safety boundary entry (`.paja/boundary`) names a path that exists and is
+//! standard risk. Every safety boundary entry (`.leima/boundary`) names a path that exists and is
 //! high risk. And `is_high_risk` places the files Paja's own safety rests on as high risk.
 
 use leima::kaava::is_high_risk;
 
 #[test]
 fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
-    // A new module has to be placed in `.paja/high-risk` or in this list, so it can't land
+    // A new module has to be placed in `.leima/high-risk` or in this list, so it can't land
     // at standard risk by being forgotten.
     // Paths are relative to `crates/paja/src`, and every directory under it and under
     // `crates/leima/src` is read; every file of Leima is high risk.
@@ -29,7 +29,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "init/shape.rs",
         "init/table.rs",
         // Checks the init agent proposes for another repository, kept only when files back
-        // them; this repository's own `.paja/` is high risk.
+        // them; this repository's own `.leima/` and `.paja/` are high risk.
         "init/detect.rs",
         // Moved out of `init.rs`: the pull request `paja init` opens on another repository, from
         // `paja/init`, never its default branch.
@@ -201,7 +201,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "usage/limits.rs",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let prefixes = super::lines(&std::fs::read_to_string(root.join(".paja/high-risk")).unwrap());
+    let prefixes = super::lines(&std::fs::read_to_string(root.join(".leima/high-risk")).unwrap());
     let src = root.join("crates/paja/src");
     let mut seen = 0;
     for crate_src in ["crates/paja/src", "crates/leima/src"] {
@@ -217,7 +217,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
                 if path.extension().is_none_or(|e| e != "rs") {
                     continue;
                 }
-                // Always `/`, as `.paja/high-risk` writes paths, on Windows too.
+                // Always `/`, as `.leima/high-risk` writes paths, on Windows too.
                 let relative = path
                     .strip_prefix(&top)
                     .unwrap()
@@ -229,7 +229,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
                 let standard = top == src && STANDARD.contains(&relative.as_str());
                 assert!(
                     is_high_risk(&full, &prefixes) || standard,
-                    "{full} is neither in .paja/high-risk nor in this test's standard-risk \
+                    "{full} is neither in .leima/high-risk nor in this test's standard-risk \
                      list; decide which it is"
                 );
                 seen += 1;
@@ -254,7 +254,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
 #[test]
 fn sandbox_and_platform_are_high_risk() {
     let text = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.leima/high-risk"),
     )
     .unwrap();
     let prefixes = super::lines(&text);
@@ -266,7 +266,7 @@ fn sandbox_and_platform_are_high_risk() {
 #[test]
 fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
     let text = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.leima/high-risk"),
     )
     .unwrap();
     let prefixes = super::lines(&text);
@@ -283,8 +283,8 @@ fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
 #[test]
 fn every_boundary_entry_exists_and_is_high_risk() {
     // Read from the working tree, so an edit is judged before it is committed.
-    const HIGH_RISK_FILE: &str = ".paja/high-risk";
-    const BOUNDARY_FILE: &str = ".paja/boundary";
+    const HIGH_RISK_FILE: &str = ".leima/high-risk";
+    const BOUNDARY_FILE: &str = ".leima/boundary";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
     let high_risk = leima::kaava::lines(&read(HIGH_RISK_FILE));

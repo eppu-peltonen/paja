@@ -48,10 +48,10 @@ it adds a worktree to the real repository.
 - **Test behaviour end to end**: new CLI behaviour gets a case in `tests/smoke.rs`, which runs the real binary.
 - **Paja runs natively on Windows and Unix**, so `std::os::unix`, `/`-only paths and `sh` assumptions stay in
   `platform.rs` and test code. `clippy.toml` bans a bare `Command::new`; use `platform::command`.
-- **The modules keep one dependency order**, so no two form a cycle: `forbid` rules in `.paja/structure` hold it (the
+- **The modules keep one dependency order**, so no two form a cycle: `forbid` rules in `.leima/structure` hold it (the
   order is in `docs/design/architecture.md`, Units). Move what two modules need below both.
 - **Checks stay out of reach of the change they judge**, so no change passes by loosening its own judge. A change that
-  fixes a failing test doesn't edit that test; Mestari reads `.paja/` from `main`, never from the branch under review.
+  fixes a failing test doesn't edit that test; Mestari reads `.leima/` from `main`, never from the branch under review.
 - **Small changes**, one concern per pull request, so each is reviewed cold and reverted alone.
 - **This repository is public**, so never commit secrets, private links, personal details or internal hostnames. A
   test that needs a token-shaped string (`ghp_…`, `Bearer …`, a JWT) builds it at run time from parts, so secret
@@ -75,14 +75,14 @@ that breaks one, which is no reason to break it again.
 5. **State is named.** Stages are named states and transitions, not flags and mutable locals in one long function, so
    they can be listed, resumed and tested one at a time.
 6. **Units stay small enough to hold in the head**, since a change is judged against what a reader can hold. Split by
-   responsibility; values that travel together become one type. `clippy.toml` and `.paja/structure` hold the budgets:
+   responsibility; values that travel together become one type. `clippy.toml` and `.leima/structure` hold the budgets:
    a new function over one is split, never given an `#[expect]`, and one on `main` loses its expectation by being fixed.
 7. **An abstraction pays for itself.** An interface needs a second implementation, a volatile dependency or a decision
    to hide; no pass-through layers, since each is one more place to look.
 8. **Make room first.** Reshape with behaviour unchanged, then change, so each step is checked on its own; never
    append to a unit already over budget.
 9. **What a machine can check, a machine checks**, so review is spent on judgement. Mechanical rules live in
-   `.paja/structure` or the linter; never suppress a check to pass it.
+   `.leima/structure` or the linter; never suppress a check to pass it.
 10. **Tests go through the interface**, so a rewrite of the inside keeps them: the public surface, decisions without
     the world, end to end for the wiring.
 
@@ -92,9 +92,9 @@ No person reviews pull requests except at the safety boundary; the person sets i
 escalations, and agents review and land code. Mestari enforces this; the details are in `docs/design/landing.md`.
 
 - **Every change** needs green CI and an independent reviewer agent that did not write it, reading the diff cold
-  against its issue. **High-risk changes** (the paths in `.paja/high-risk`) need two reviewers who agree instead.
+  against its issue. **High-risk changes** (the paths in `.leima/high-risk`) need two reviewers who agree instead.
 - **The safety boundary waits for the person**, since a change that loosens what an agent may do loosens it for every
-  later run. A change touching a path in `.paja/boundary` on `main` is reviewed as high risk, then escalates with
+  later run. A change touching a path in `.leima/boundary` on `main` is reviewed as high risk, then escalates with
   reason `boundary` before its merge. Only the person answers it, never the arbiter: `approve` lands that very commit
   while the branch is still at it; any other answer sends it back to the builder.
 - **Escalate, don't wait.** Technical questions (reviewers disagree, a check can't decide, a change would weaken a

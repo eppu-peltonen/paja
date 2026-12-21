@@ -18403,6 +18403,45 @@ fn a_run_takes_up_a_setup_pull_request_left_open_and_a_declined_setup_says_what_
 }
 
 #[test]
+fn a_repository_with_its_standard_in_leima_is_set_up_for_run_and_init() {
+    let (tmp, repo, home, vars) = unset_fixture();
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    std::fs::create_dir_all(repo.join(".leima")).unwrap();
+    std::fs::write(repo.join(".leima/checks"), "true\n").unwrap();
+    git(&repo, &["add", ".leima"]);
+    git(&repo, &["commit", "-q", "-m", "standard"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+
+    // The run reads the checks from .leima/ and starts no setup.
+    let output = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .envs(vars.iter().copied())
+        .args(["--json", "run", "--once", "--yes"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(!stderr.contains("isn't set up"), "{stderr}");
+    let report: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(report["outcome"], "idle", "{report}");
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(!log.contains("pr create"), "{log}");
+
+    // `paja init` refuses, naming the file it found.
+    let (ok, out) = paja_with(&home, &repo, &["init"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains(".leima/checks is already on main") && error.contains("--force"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_pool_sets_the_repository_up_once_before_its_workers_start() {
     use std::io::Write as _;
     let (tmp, repo, home, vars) = unset_fixture();

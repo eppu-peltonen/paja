@@ -37,12 +37,12 @@ standard during a session, for any agent harness to call. Its parts are **Portti
 them. `paja hook` and `leima hook` run the same hook with the same arguments, apart from `--stop`, Mestari's stop hook,
 which only `paja hook` runs. Without Mestari's arguments `leima hook` is in open mode, for a session the person started:
 `session` finds its worktree and reads the standard to hand the hook its bounds, which the hook, below the reader,
-can't do itself. A `forbid` rule in `.paja/structure` holds Leima to naming nothing in Paja, and the core
+can't do itself. A `forbid` rule in `.leima/structure` holds Leima to naming nothing in Paja, and the core
 names Leima's modules as its own `hook`, `platform`, `redact`, `comment`, `gh` and `forge` (`pub use` in `lib.rs`); Ahjo re-exports Leima's git command,
 `show_at` and `ref_commit`, and asks `leima::git::default_branch` once GitHub has no answer.
 
 The core's modules have one dependency order, lowest first, all above Leima; a module names only modules before it, and
-`forbid` rules in `.paja/structure` (zero each) hold it:
+`forbid` rules in `.leima/structure` (zero each) hold it:
 
 ```
 leima: platform, git, ticket, hook, kaava, session, structure, check, review, redact (secrets and local paths
@@ -77,12 +77,12 @@ never reaches up into Mestari.
 | **Posti** (inbox) | Collect every agent question and escalation; send one digest, each item with options and a recommendation; mirror status to the issue | Issue comments, event log |
 | Interface | One set of core functions exposed three ways, all reading from the event log | CLI (`paja ... --json`), MCP server (official Rust MCP SDK), HTTP API |
 | Claude Code plugin | `plugin/`: the MCP server config (`paja mcp`) and the skills `/paja:status` (the queue, latest events, open questions), `/paja:answer` (answer an escalation and requeue it) and `/paja:spec` (turn a conversation into a `paja` issue after the person approves it). The skills change Paja's state only through its MCP tools. Agents Mestari starts load no plugins; their deny-list hook is set by Mestari itself | Claude Code plugin, installed from this repository's marketplace |
-| **Taito** (Leima's skills) | `plugin-leima/`, the plugin `leima`: skills only, no MCP server and no hooks. Five the person starts (`setup`, `plan`, `build`, `review`, `land`), each ending with a "Next" line, and two the model loads (`writing-specs`, whose format reference is `format.md` beside it, and `fixing-checks`). They run `leima` and `gh` through the shell, name no harness, and carry no rule of their own: each "don't" names the `leima` command that refuses it. `crates/leima/tests/taito.rs` holds the library to the binary's subcommands, and `.paja/structure` holds each `SKILL.md` to one screen. The steps are in [`../workflow.md`](../workflow.md) | `SKILL.md` folders, installed from this repository's marketplace |
+| **Taito** (Leima's skills) | `plugin-leima/`, the plugin `leima`: skills only, no MCP server and no hooks. Five the person starts (`setup`, `plan`, `build`, `review`, `land`), each ending with a "Next" line, and two the model loads (`writing-specs`, whose format reference is `format.md` beside it, and `fixing-checks`). They run `leima` and `gh` through the shell, name no harness, and carry no rule of their own: each "don't" names the `leima` command that refuses it. `crates/leima/tests/taito.rs` holds the library to the binary's subcommands, and `.leima/structure` holds each `SKILL.md` to one screen. The steps are in [`../workflow.md`](../workflow.md) | `SKILL.md` folders, installed from this repository's marketplace |
 
 ### The standard: Kaava
 
 A repository's standard is seven files on its default branch, read by `leima::kaava::read(repo, commit, on)` into one
-`Kaava` and by nothing else (a `forbid` rule in `.paja/structure` keeps their names to the reader; `paja init`, which
+`Kaava` and by nothing else (a `forbid` rule in `.leima/structure` keeps their names to the reader; `paja init`, which
 writes them, and test code are exempt):
 
 | File | Holds | When missing |
@@ -106,11 +106,13 @@ in both folders is an error that says to move them into `.leima/`. A missing fil
 `path`) and the line. `Kaava::path` (and `File::path_in`) names a file where it is, for messages. `leima kaava [--repo]
 [--at <rev>] [--json]` prints the standard on the default branch (`origin/HEAD`, else `origin/main`, else `main`,
 `leima::git::default_branch`): each file, where it was read from, whether it was there and what it holds.
+This repository keeps its standard in `.leima/`. Where the rest of this document names a file of the standard in
+`.paja/` (`.paja/checks`, say), it means the file where `paja init` writes it; a commit with `.leima/` has it there.
 
 ### Where things are
 
 A map of the repository for someone looking for where a concern lives; each file's own doc comment says what it holds.
-Which files are high risk is `.paja/high-risk`'s list, and which of them need the person is `.paja/boundary`'s.
+Which files are high risk is `.leima/high-risk`'s list, and which of them need the person is `.leima/boundary`'s.
 
 - `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook (`entry.rs` its command line and
   run, `open.rs` what open mode allows besides sealed mode's rules, `notes.rs` the session notes and the ticket a
@@ -143,11 +145,12 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
   scripts; on Windows `crates/paja/examples/fake_tool.rs` runs them.
 - `archive/`: parts set aside, kept as they were and never built, checked or released, in a workspace of their own
   (`archive/Cargo.toml`): Paja Desk in `archive/desk`, its docs in `archive/docs/`, and its old CI jobs in
-  `archive/ci/`. A change there waits for the person (`.paja/boundary`).
+  `archive/ci/`. A change there waits for the person (`.leima/boundary`).
 - `evals/`: the harness evals, which run headless Claude Code and so not in CI.
-- `.paja/`: the harness files Mestari reads from the default branch: `checks`, `structure`, `high-risk`, `boundary`,
-  `models`, `commands`, `protected`, `labels`, `queue`, `ci`, `open`, `notify`, `huolto`, `quick` and `setup`, each described
-  where the part that reads it is.
+- `.leima/`: the standard, read from the default branch through `leima::kaava::read`: `checks`, `quick`,
+  `structure`, `protected`, `high-risk`, `boundary` and `commands` ([above](#the-standard-kaava)).
+- `.paja/`: the factory's own files Mestari reads from the default branch: `models`, `labels`, `setup` and `huolto`,
+  and the optional `queue`, `ci`, `open` and `notify`, each described where the part that reads it is.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start; `clippy.toml`: the
   function budgets and the ban on a bare `Command::new` (use `platform::command`).
 
@@ -446,7 +449,7 @@ environment is freed like a closed escalated one's.
 
 ## The run loop
 
-Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
+Mestari's code is the `crates/paja/src/mestari/` module, split so that `.leima/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the few rules that overrule it; `arbiter/second.rs`, the second arbiter
@@ -484,9 +487,9 @@ flags; the reviewers' verdicts and findings, or a turn or usage limit; the landi
 end) and returns what follows (a `Then`: run the next phase, land, hold an approved change that touches the safety
 boundary for the person at its merge, go back to the builder with the round's verdict and detail, escalate with a
 question, stop, or pause), with the state to go on with. Which paths need the person is `decide.rs`'s too
-(`boundary_touched`, from the paths and `.paja/boundary`); a held change escalates with reason `boundary` straight to
+(`boundary_touched`, from the paths and the standard's `boundary`); a held change escalates with reason `boundary` straight to
 the person, and their `approve` lands the held commit on the next run while the branch is still at it (`resume.rs`). It reads no clock, starts nothing,
-records nothing and touches no file, and a `forbid` rule in `.paja/structure` holds it to that; each rule of [Review
+records nothing and touches no file, and a `forbid` rule in `.leima/structure` holds it to that; each rule of [Review
 rounds](landing.md#review-rounds) is a unit test of it. The phases in `mod.rs` run git and the agents and say what
 happened, and the loop runs the phase `decide` names, records the round from what it returned, and prints the lines
 it left for the person. A resumed run builds its `RunState` from the log and goes through the same `decide`.
@@ -929,7 +932,7 @@ three more):
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.
 
-   `paja run` on a repository whose default branch has no `.paja/checks` sets it
+   `paja run` on a repository whose default branch has no checks (`.paja/checks` or `.leima/checks`) sets it
    up first (`init/start.rs`, called from `main.rs` before the pass or the factory, never by a factory's worker): it opens
    the setup pull request as `paja init` does, or takes up the open one from this repository's `paja/init` (a fork's
    branch of that name never counts), refuses one that changes anything but what the setup writes, waits for its CI
@@ -1635,7 +1638,7 @@ locks, which a new sandbox holds while it starts.
   (`sandbox/native.rs`, below) runs agents as `Host` does and Vasara's checks under `bwrap`. `sandbox::start` returns
   the host for a choice of the host, and `sandbox::current` is the one the step entered (the host when none was). The
   choice itself (`chosen`, `choose`, `may_start`, passing it to a factory's children) is `sandbox/choice.rs`. A `forbid`
-  rule in `.paja/structure` keeps `sbx` named in `sandbox.rs` and `sandbox/` alone.
+  rule in `.leima/structure` keeps `sbx` named in `sandbox.rs` and `sandbox/` alone.
 - **Without Docker on Linux: the checks under `bwrap`.** The checks run the branch's tests and build scripts, the code
   most likely to do harm. Where there is no `sbx`, `Native` starts each check command under `bwrap` (bubblewrap), which
   confines it with the kernel's namespaces, with no daemon: the worktree, the step's scratch `PAJA_HOME` and the

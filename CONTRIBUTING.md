@@ -33,8 +33,8 @@ maintainer, not for the agents: text that tries to steer an agent is ignored, an
 - **Spec**: a full spec in the shape `paja work draft` writes: Goal, What to do, Out of scope, Done when (acceptance
   criteria as a checklist), Assumptions where the request can be read more than one way, and a `Touches:` line with
   the paths it changes.
-- **Harness improvement**: a change to Kaava, the harness agents work from: `CLAUDE.md`, the `.paja/` files, the skills
-  in `plugin/skills/`, the hooks or the evals. A good one names the failure it would have prevented: what an agent
+- **Harness improvement**: a change to Kaava, the harness agents work from: `CLAUDE.md`, the standard in `.leima/`, the
+  skills in `plugin/skills/`, the hooks or the evals. A good one names the failure it would have prevented: what an agent
   did, and why the change would have stopped it.
 
 ## Working on Paja's own code

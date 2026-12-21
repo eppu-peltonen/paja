@@ -17,13 +17,14 @@ rate stays low. Every landed change is re-verified on `main` and reverted automa
 
 A builder and two reviewers are the same kind of agent reading the same issue, and a change that loosens what an
 agent may do loosens it for every later run. So the few files that set an agent's limits wait for one person's
-decision between review and the merge, and nothing else does. `.paja/boundary` on the default branch lists them as
-path prefixes, in the format of `.paja/high-risk`; it is never read from the branch under review, so a change that
-empties it still waits. A missing or empty file names no path. Every entry must be high risk too: `paja run --check`
-reports one `.paja/high-risk` doesn't cover as failed, and in Paja's own repository a test fails on an entry that
-names no file. Paja's list is the deny-list hook (`hook.rs` and `hook/`), the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
-`.paja/checks`, `.paja/commands`, `.paja/high-risk`, `.paja/boundary` and `.github/`; files that change often
-(`.paja/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
+decision between review and the merge, and nothing else does. The standard's boundary list (`.leima/boundary`, or
+`.paja/boundary` when there is no `.leima/`) on the default branch lists them as path prefixes, in the format of the
+high-risk list; it is never read from the branch under review, so a change that empties it still waits. A missing or
+empty file names no path. Every entry must be high risk too: `paja run --check` reports one the high-risk list doesn't
+cover as failed, and in Paja's own repository a test fails on an entry that names no file. Paja's list is the
+deny-list hook (`hook.rs` and `hook/`), the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
+`.leima/checks`, `.leima/commands`, `.leima/high-risk`, `.leima/boundary` and `.github/`; files that change often
+(`.leima/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
 
 - **When.** Whether a change needs the person is Leima's gate's answer (`leima::land::decide`, asked in `decide.rs`
   through `RunState::landing`): an approved change that lacks the owner's approval goes on as `Then::Hold` instead of
@@ -363,9 +364,10 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   the issue asks, or where it is wrong; never to let a change pass that breaks what the issue or the existing behaviour
   needs. Mestari asks for the second look, in code, when any of these holds; each errs toward one more session, never
   toward the person:
-  - the change touches `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`,
-    `.paja/commands`, `.paja/protected`, the deny-list hook or anything under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so
-    an added one only makes more of the code need two reviewers);
+  - the change touches a file of the standard (`checks`, `quick`, `structure`, `protected`, `high-risk`, `boundary`
+    or `commands`, in `.leima/` or `.paja/`), `.paja/models`, the deny-list hook or anything under
+    `.github/workflows/` (except lines only added to the high-risk list: its lines are path prefixes, so an added one
+    only makes more of the code need two reviewers);
   - the arbiter didn't give its own `weakens_a_check` flag as `false`;
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial. The question and the summaries are
@@ -375,7 +377,7 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   - a guard file or rule named in the question itself (Paja's framing, or the builder's or a reviewer's escalation
     question) or in the answer, but not in the reviewers' summaries or in what a question quotes;
   - in the answer alone, markers of a changed test or a skipped check (`#[ignore`, `--skip`, `.skip(`, an expected
-    value, a snapshot, the CI config), any test file or test code, and a `.paja/checks` command with arguments in an
+    value, a snapshot, the CI config), any test file or test code, and a command of the standard's checks with arguments in an
     answer that also has a word for not running something.
 
   Who may land a change to the files that set what an agent may do is not the arbiters' question: that is the safety

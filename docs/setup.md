@@ -114,8 +114,8 @@ In a checkout of an existing repository, with `gh` signed in and the default bra
 paja init          # --ci also writes a GitHub Actions workflow when the repository has none
 ```
 
-Or just start: `paja run` on a repository whose default branch has no `.paja/checks` sets
-it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
+Or just start: `paja run` on a repository whose default branch has no `.paja/checks` (nor
+`.leima/checks`) sets it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
 repository's `paja/init`, never a fork's), waits for its CI as a run waits for a change's when the repository or the
 pull request has workflows (at most an hour; no check at all within 30 minutes stops it too), and merges it at the
 commit whose CI passed, then goes on to the run. Starting is your go-ahead for the setup, so nobody reviews that pull
@@ -183,7 +183,7 @@ never the default branch. Read the pull request, change what is wrong, and merge
 merged, on issues with the work label. A `paja/init` branch on `origin` with no open pull request, whether its pull
 request was closed or never opened, is replaced without `--force`: keep work you want on another branch.
 
-If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
+If `.paja/checks` (or `.leima/checks`) is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
 default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for
 agents" list and the design rules an older `paja init` wrote into it (the rest of `CLAUDE.md` is kept), and every other
 file already there is left alone. Run it once on a repository an older `paja init` set up, so its agents aren't given
@@ -565,7 +565,7 @@ the repository's checkout, because the MCP tools work on the checkout they run i
 ## Checking a commit yourself: `leima check`
 
 `leima check`, run in a checkout, gives Vasara's verdict on the commit checked out without starting Paja: the structure
-rules, then each command in `.paja/checks` (or `.leima/checks`), all read from the default branch as last fetched, so a
+rules, then each command in `.leima/checks` (or `.paja/checks`), all read from the default branch as last fetched, so a
 branch that edits them is still judged by the default branch's. It prints each check with its result and the verdict
 (`--json` for one JSON value), and exits 0 when all passed, 2 when one failed (the end of what failed on stderr) and 1 on
 any other error.
@@ -573,7 +573,7 @@ any other error.
 ```sh
 git fetch origin
 leima check                      # the commit checked out; refuses uncommitted changes
-leima check --quick              # the worktree as it stands: the structure rules and .paja/quick only
+leima check --quick              # the worktree as it stands: the structure rules and the quick checks only
 leima check --base origin/main   # judge against another branch, such as a pull request's base
 ```
 

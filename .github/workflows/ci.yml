@@ -106,7 +106,7 @@ jobs:
 
   leima:
     # Vasara's verdict as `leima check` gives it: the structure rules, then each check in
-    # .paja/checks, all read from the pull request's base. Leima is built from the base too, so
+    # .leima/checks, all read from the pull request's base. Leima is built from the base too, so
     # a change can't alter the tool that judges it.
     name: leima check
     runs-on: ubuntu-latest
