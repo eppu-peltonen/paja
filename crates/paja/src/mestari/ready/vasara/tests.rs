@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use super::*;
+use leima::doctor::judge;
+
+use super::super::{Check, Name, Status};
+use super::{files, GUARDED, PROTECTED, STANDARD};
 
 /// A repository on `main` with `files` committed.
 fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
