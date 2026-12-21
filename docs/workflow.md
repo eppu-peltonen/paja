@@ -59,6 +59,11 @@ the owner's: one more `review`, in another new session.
 - Runs what the hook refuses a session, in their own terminal, when a skill hands it over: `gh issue create` for
   each issue `plan` proposed, and `leima doctor` after the set-up is merged. In a session the hook allows only
   `leima land`, `check`, `status` and `review`, and only the `gh` commands a pull request needs.
+- Moves between branches before each session, since the hook refuses a checkout, switch, fetch or pull in a session
+  (a session commits and pushes the branch it started on). Before `build`: `git fetch origin` and
+  `git switch -c <branch> origin/<default branch>`; before a fix round, `review` or `land`: `git fetch origin`,
+  `git switch <pull request's branch>` and `git pull --ff-only`. A skill started on the wrong branch stops and prints
+  these commands.
 - Answers what only they can decide: scope, intent an issue leaves open, their preference.
 - Approves a change themselves when `leima status` asks for the owner's approval, or for a change at the safety
   boundary: `land` prints the `leima approve` command, and they run it in their own terminal. The hook refuses it in

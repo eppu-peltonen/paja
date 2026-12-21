@@ -9,7 +9,11 @@ argument-hint: "<pull request number>"
 
 The argument is the pull request's number. When it is missing, ask for it.
 
-1. Check the pull request's branch out, up to date with its remote, and run `leima status`.
+1. Confirm with `git status -b` that the session is on the pull request's branch, and that `git log -1` is the head
+   `gh pr view <number> --json headRefOid` names. `leima hook` refuses a checkout, switch, fetch or pull in a session,
+   so when it isn't, stop and print for the person to run in their own terminal, then to start `land` again in a new
+   session: `git fetch origin`, `git switch <branch>` and `git pull --ff-only`. `leima land` fetches the default
+   branch on its own. Then run `leima status`.
 2. Say in plain words what it still needs, each with who supplies it:
    - `leima check`'s pass: `leima land` runs it when the stamp is missing; a failure goes back to `build`.
    - a review that counts, or a second one for a high-risk change: `review` in a new session.
@@ -24,4 +28,5 @@ The argument is the pull request's number. When it is missing, ask for it.
 5. Report the outcome: the merge and its method, and the record `leima land` wrote on the pull request. When it says
    the record wasn't written, say so and show its reason.
 
-Next: `build` with the next issue's number, in a new session.
+Next: `build` with the next issue's number, in a new session, after the person makes its branch
+(`git fetch origin`, `git switch -c <branch> origin/<default branch>`).

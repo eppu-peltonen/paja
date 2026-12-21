@@ -29,4 +29,5 @@ ask for it.
 When something only the person can decide comes up (what is in or out of scope, a preference), ask it with options
 and a recommendation rather than guessing.
 
-Next: `build` with the first issue's number, in a new session.
+Next: `build` with the first issue's number, in a new session, after the person makes its branch
+(`git fetch origin`, `git switch -c <branch> origin/<default branch>`).
