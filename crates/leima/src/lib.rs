@@ -28,5 +28,6 @@ pub mod platform;
 pub mod redact;
 pub mod review;
 pub mod session;
+pub mod stacks;
 pub mod structure;
 pub mod ticket;

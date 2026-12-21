@@ -184,9 +184,9 @@ pub(super) fn prepare_and_open(
              {BRANCH} has an open pull request whose branch moved on"
         ))
     })?;
-    let shapes: Vec<&shape::Shape> = stacks
+    let limits: Vec<&(&str, &str)> = stacks
         .iter()
-        .filter_map(|s| table::shape_of(&s.file))
+        .flat_map(|s| table::limits_of(&s.file))
         .collect();
     let written: Vec<String> = files.iter().map(|(p, _)| format!("`{p}`")).collect();
     let body = format!(
@@ -199,7 +199,7 @@ pub(super) fn prepare_and_open(
             d.stacks.join(", ")
         },
         review_section(&d),
-        shape::summary(debt, &shapes),
+        shape::summary(debt, &limits),
         labels.work
     );
     let created = crate::gh::run_within(

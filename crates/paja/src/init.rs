@@ -107,11 +107,11 @@ pub struct Options {
 
 /// The text of `.paja/structure` for `stacks`, each judged by its shape where it lives.
 fn structure_file(stacks: &[Stack]) -> String {
-    let shaped: Vec<(&str, &shape::Shape)> = stacks
+    let shaped: Vec<(&str, &leima::stacks::Shape)> = stacks
         .iter()
-        .filter_map(|s| Some((s.dir.as_str(), table::shape_of(&s.file)?)))
+        .filter_map(|s| Some((s.dir.as_str(), leima::stacks::shape_of(&s.file)?)))
         .collect();
-    shape::structure_file(&shaped)
+    leima::stacks::structure_file(&shaped)
 }
 
 fn detected(stacks: &[Stack]) -> Detected {
@@ -438,7 +438,8 @@ fn find_stacks(
     d.dropped = accepted.dropped;
     d.fallback = why.map(|why| {
         format!(
-            "{why}; the built-in table of known files (Rust, Node, Python, Go) was used instead"
+            "{why}; the built-in table of known files (Rust, Node, Python, Go, .NET) was used \
+             instead"
         )
     });
     Ok((stacks, d))
