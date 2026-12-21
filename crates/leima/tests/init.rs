@@ -45,6 +45,12 @@ fn leima(repo: &Path, args: &[&str]) -> (Option<i32>, Value) {
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
+    leima_on(repo, args, paths)
+}
+
+/// [`leima`] with `paths` as PATH, the built binary called by its full path.
+fn leima_on(repo: &Path, args: &[&str], paths: Vec<PathBuf>) -> (Option<i32>, Value) {
+    let exe = PathBuf::from(env!("CARGO_BIN_EXE_leima"));
     let out = command(&exe)
         .args(args)
         .arg("--json")
@@ -194,6 +200,35 @@ fn doctor_finds_a_good_set_up_holds() {
     }
     // No GitHub here: the branch's protection can't be read, which is a note.
     assert_eq!(status_of(&report, "branch"), "note", "{report}");
+}
+
+#[test]
+fn init_again_on_the_default_branch_once_set_up_writes_nothing_and_stays_there() {
+    let (_tmp, repo) = set_up();
+    let (code, report) = leima(&repo, &["init"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert!(written(&report).is_empty(), "{report}");
+    assert_eq!(report["branch"], "main");
+    let head = command("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["symbolic-ref", "--short", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "main");
+}
+
+#[test]
+fn doctor_fails_the_hook_when_leima_cant_be_started() {
+    let (_tmp, repo) = set_up();
+    // PATH without any folder that holds a `leima`, so the registered `leima hook` can't start.
+    let has_leima = |dir: &PathBuf| dir.join("leima").is_file() || dir.join("leima.exe").is_file();
+    let paths: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| !has_leima(dir))
+        .collect();
+    let (code, report) = leima_on(&repo, &["doctor"], paths);
+    assert_eq!(code, Some(2), "{report}");
+    assert_eq!(status_of(&report, "hook"), "failed", "{report}");
 }
 
 #[test]

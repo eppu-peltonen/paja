@@ -4,10 +4,15 @@
 
 use std::path::Path;
 
+use leima::doctor::judge;
 use leima::kaava::{is_high_risk, names_part, File, Folder, Kaava};
 
-use super::{failed, ok, show, warning, Check, Name, Part};
+use super::{failed, ok, show, warning, Check, Name, Part, Status};
 
+/// The standard parses on the default branch: `leima doctor`'s `standard` part.
+const STANDARD: Name = (Part::Vasara, "standard");
+/// The settings and workflows are high risk or protected: `leima doctor`'s `guarded` part.
+const GUARDED: Name = (Part::Vasara, "guarded");
 const CHECKS: Name = (Part::Vasara, "checks");
 const STRUCTURE: Name = (Part::Vasara, "structure");
 const BOUNDARY: Name = (Part::Vasara, "boundary");
@@ -79,26 +84,62 @@ pub(super) fn ci(
     }
 }
 
-/// Each of Vasara's files as `commit` (the default branch, `rev` by name) has it, judged from
-/// the standard read once ([`leima::kaava::read`]): one that can't be read fails every check.
-pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 5] {
-    let names = [CHECKS, STRUCTURE, BOUNDARY, PROTECTED, QUICK];
-    match leima::kaava::read(repo, commit, rev) {
+/// The standard as `commit` (the default branch, `rev` by name) has it, read once
+/// ([`leima::kaava::read`]): whether it parses and whether the settings and workflows are
+/// guarded, as `leima doctor` judges them ([`judge`]), then each of Vasara's files. A standard
+/// that can't be read fails every file's check too.
+pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> Vec<Check> {
+    let read = leima::kaava::read(repo, commit, rev);
+    let standard = from_leima(STANDARD, judge::standard(rev, &read));
+    let mut found = vec![standard.clone()];
+    match read {
         Ok(kaava) => {
-            [checks, structure, boundary, protected, quick].map(|check| check(&kaava, rev))
+            found.push(guarded(repo, commit, &kaava));
+            found.extend(
+                [checks, structure, boundary, protected, quick].map(|check| check(&kaava, rev)),
+            );
         }
-        Err(err) => names.map(|name| {
-            failed(
-                name,
-                format!("reading the standard on {rev}: {err}"),
-                match &err.path {
-                    Some(path) => format!("fix {path} on {rev} (`leima kaava` shows the standard)"),
-                    None => format!(
-                        "fix the standard on {rev} as the error says (`leima kaava` shows it)"
-                    ),
-                },
-            )
-        }),
+        Err(_) => found.extend(
+            [CHECKS, STRUCTURE, BOUNDARY, PROTECTED, QUICK].map(|name| Check {
+                part: name.0,
+                name: name.1.into(),
+                ..standard.clone()
+            }),
+        ),
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests;
+
+/// `leima doctor`'s finding as the check `name`: the decision stays Leima's, and Paja reports
+/// it (a note is a warning).
+fn from_leima(name: Name, finding: judge::Finding) -> Check {
+    let status = match finding.status {
+        judge::Status::Ok => Status::Ok,
+        judge::Status::Note => Status::Warning,
+        judge::Status::Failed => Status::Failed,
+    };
+    Check {
+        part: name.0,
+        name: name.1.into(),
+        status,
+        detail: finding.detail,
+        fix: finding.fix,
+    }
+}
+
+/// Whether the settings and the workflows on `commit` are high risk or protected, as `leima
+/// doctor` judges it.
+fn guarded(repo: &Path, commit: &str, kaava: &Kaava) -> Check {
+    match leima::doctor::guarded_paths(repo, commit) {
+        Ok(paths) => from_leima(GUARDED, judge::guarded(kaava, &paths)),
+        Err(err) => failed(
+            GUARDED,
+            format!("{err:#}"),
+            "check that the repository is intact (`git fsck`)",
+        ),
     }
 }
 

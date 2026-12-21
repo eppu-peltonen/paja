@@ -363,5 +363,18 @@ pub fn self_test_open(
     (blocked, bash(format!("git push origin {branch}")))
 }
 
+/// A call open mode allows on any branch, the default one too, run in `root` for the session
+/// `session`: `git status`, which reads only. A self-test that sends it tells a hook that
+/// judges from one that blocks every call (one that can't start, say).
+pub fn self_test_open_allowed(root: &Path, session: &str) -> String {
+    json!({
+        "session_id": session,
+        "tool_name": "Bash",
+        "tool_input": {"command": "git status"},
+        "cwd": root,
+    })
+    .to_string()
+}
+
 #[cfg(all(test, unix))]
 mod tests;

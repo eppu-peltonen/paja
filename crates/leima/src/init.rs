@@ -166,21 +166,14 @@ pub struct Written {
 
 /// Set the repository whose worktree is at `repo` up, as [`plan`] decides, for `leima` of
 /// `version`.
+/// The checkout is left on its branch when there is nothing to write.
 pub fn init(repo: &Path, version: &str) -> Result<Report> {
     let top = std::path::PathBuf::from(git::stdout_of(repo, &["rev-parse", "--show-toplevel"])?);
-    let branch = own_branch(&top)?;
+    let current = git::stdout_of(&top, &["symbolic-ref", "-q", "--short", "HEAD"]).context(
+        "the checkout is on no branch; check out the default branch and run `leima init` again",
+    )?;
     let paja = top.join(Folder::Paja.name()).is_dir();
-    let mut files = BTreeMap::new();
-    for path in paths(paja) {
-        let text = match std::fs::read_to_string(top.join(&path)) {
-            Ok(text) => Some(text),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            Err(err) => {
-                return Err(err).with_context(|| format!("reading {path}; fix it and run again"))
-            }
-        };
-        files.insert(path, text);
-    }
+    let files = read_files(&top, paja)?;
     let stacks = stacks::detect(&top);
     let there = There {
         stacks: &stacks,
@@ -188,17 +181,14 @@ pub fn init(repo: &Path, version: &str) -> Result<Report> {
         files: &files,
     };
     let changes = plan(&there, version)?;
-    for change in &changes {
-        let path = top.join(&change.path);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("making {}", parent.display()))?;
-        }
-        std::fs::write(&path, &change.text)
-            .with_context(|| format!("writing {}; check it is writable", path.display()))?;
-    }
+    let branch = if changes.is_empty() {
+        current
+    } else {
+        own_branch(&top, current)?
+    };
+    write(&top, &changes)?;
     Ok(Report {
-        next: next_steps(&branch, stacks.is_empty(), folder(paja)),
+        next: next_steps(&branch, stacks.is_empty(), folder(paja), changes.is_empty()),
         branch,
         folder: folder(paja),
         stacks: stacks.iter().map(|s| s.name.clone()).collect(),
@@ -212,12 +202,39 @@ pub fn init(repo: &Path, version: &str) -> Result<Report> {
     })
 }
 
-/// The branch the files go on: [`BRANCH`], made from the default branch when that is checked
-/// out, else the branch checked out.
-fn own_branch(top: &Path) -> Result<String> {
-    let current = git::stdout_of(top, &["symbolic-ref", "-q", "--short", "HEAD"]).context(
-        "the checkout is on no branch; check out the default branch and run `leima init` again",
-    )?;
+/// What the worktree at `top` holds at each path [`plan`] reads, None when missing.
+fn read_files(top: &Path, paja: bool) -> Result<BTreeMap<String, Option<String>>> {
+    let mut files = BTreeMap::new();
+    for path in paths(paja) {
+        let text = match std::fs::read_to_string(top.join(&path)) {
+            Ok(text) => Some(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => {
+                return Err(err).with_context(|| format!("reading {path}; fix it and run again"))
+            }
+        };
+        files.insert(path, text);
+    }
+    Ok(files)
+}
+
+/// Write each change in the worktree at `top`.
+fn write(top: &Path, changes: &[Change]) -> Result<()> {
+    for change in changes {
+        let path = top.join(&change.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("making {}", parent.display()))?;
+        }
+        std::fs::write(&path, &change.text)
+            .with_context(|| format!("writing {}; check it is writable", path.display()))?;
+    }
+    Ok(())
+}
+
+/// The branch the files go on: [`BRANCH`], made from the default branch when that is the
+/// branch `current` checked out, else `current`.
+fn own_branch(top: &Path, current: String) -> Result<String> {
     if current != git::default_branch_name(top)? {
         return Ok(current);
     }
@@ -227,8 +244,12 @@ fn own_branch(top: &Path) -> Result<String> {
     Ok(BRANCH.to_string())
 }
 
-/// What the person does after `leima init`.
-fn next_steps(branch: &str, unknown: bool, folder: Folder) -> Vec<String> {
+/// What the person does after `leima init`; with `nothing` written, only check the set-up.
+fn next_steps(branch: &str, unknown: bool, folder: Folder, nothing: bool) -> Vec<String> {
+    let doctor = "Run `leima doctor` on the default branch to check that the set-up holds";
+    if nothing {
+        return vec![doctor.to_string()];
+    }
     let mut next = Vec::new();
     if unknown {
         next.push(format!(
@@ -242,7 +263,7 @@ fn next_steps(branch: &str, unknown: bool, folder: Folder) -> Vec<String> {
         "Merge it (the one merge `leima land` can't gate yet, since the standard isn't on the \
          default branch)"
             .to_string(),
-        "Run `leima doctor` on the default branch to check that the set-up holds".to_string(),
+        doctor.to_string(),
     ]);
     next
 }

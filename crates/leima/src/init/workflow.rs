@@ -20,7 +20,8 @@ pub fn text(version: &str, setup: &str) -> String {
     format!(
         "# Leima's gate, which `leima doctor` checks and `leima land` waits for: `leima check` on\n\
          # every pull request, by the standard on its base. The job has no condition, so it\n\
-         # always reports; `leima {version}` is the released binary, pinned.\n\
+         # always reports; `leima {version}` is the released binary, pinned, and installed only\n\
+         # when it matches the release's SHA256SUMS.\n\
          name: Leima\n\
          \n\
          on:\n  pull_request:\n\
@@ -30,7 +31,11 @@ pub fn text(version: &str, setup: &str) -> String {
          \x20         # The pull request's merge commit and its first parent, the base.\n\
          \x20         fetch-depth: 2\n\
          \x20     - name: Install leima {version}\n        shell: bash\n        run: |\n\
-         \x20         curl -fsSL \"{RELEASES}/v{version}/{archive}.tar.gz\" | tar -xz -C \"$RUNNER_TEMP\"\n\
+         \x20         cd \"$RUNNER_TEMP\"\n\
+         \x20         curl -fsSLO \"{RELEASES}/v{version}/{archive}.tar.gz\"\n\
+         \x20         curl -fsSLO \"{RELEASES}/v{version}/SHA256SUMS\"\n\
+         \x20         grep \" {archive}.tar.gz$\" SHA256SUMS | sha256sum -c -\n\
+         \x20         tar -xzf \"{archive}.tar.gz\"\n\
          \x20         echo \"$RUNNER_TEMP/{archive}\" >> \"$GITHUB_PATH\"\n\
          {setup}\
          \x20     - name: leima check\n        shell: bash\n        run: leima check --base \"$(git rev-parse HEAD^1)\"\n"
@@ -60,63 +65,103 @@ fn indent(line: &str) -> Option<usize> {
     (!content.is_empty() && !content.starts_with('#')).then(|| line.len() - content.len())
 }
 
-/// A workflow's text read for the gate, line by line: the top-level `on:` and the jobs under
-/// `jobs:` (keys at the first indent below it), each with its own `if:`.
-pub fn read(text: &str) -> Read {
-    let mut read = Read::default();
-    let mut top = "";
-    let mut job_indent = None;
-    let mut job: Option<(Job, bool)> = None;
-    let finish = |job: Option<(Job, bool)>, read: &mut Read| {
-        if let Some((job, true)) = job {
-            read.jobs.push(job);
+/// One job while its lines are read.
+struct Open {
+    job: Job,
+    /// The indent of the job's own keys: that of the first line under its header.
+    keys: Option<usize>,
+    /// A line of it runs `leima check`.
+    runs: bool,
+}
+
+impl Open {
+    /// One line of the job's body, at indent `at`. Only a key at the job's own indent that is
+    /// not a list item is the job's: a step's `if:` (at any indent, or in a list at the indent
+    /// of `steps:`) is not.
+    fn line(&mut self, at: usize, content: &str) {
+        let keys = *self.keys.get_or_insert(at);
+        if at == keys && !content.starts_with('-') {
+            if let Some(condition) = content.strip_prefix("if:") {
+                self.job.condition = Some(condition.trim().to_string());
+            }
         }
-    };
-    for line in text.lines() {
-        let Some(at) = indent(line) else { continue };
-        let content = line.trim();
+        self.runs |= content.contains("leima check");
+    }
+}
+
+/// A workflow being read: the top-level key the lines are under, and the job open in `jobs:`.
+#[derive(Default)]
+struct Reading<'a> {
+    read: Read,
+    top: &'a str,
+    /// The indent of the job headers, from the first line under `jobs:`.
+    jobs_at: Option<usize>,
+    job: Option<Open>,
+}
+
+impl<'a> Reading<'a> {
+    fn finish_job(&mut self) {
+        if let Some(open) = self.job.take().filter(|open| open.runs) {
+            self.read.jobs.push(open.job);
+        }
+    }
+
+    /// A line at the top level: a key such as `on:` or `jobs:`.
+    fn top_line(&mut self, content: &'a str) {
+        self.finish_job();
+        self.top = content
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['"', '\'']);
+        if self.top == "on" && content.contains("pull_request") {
+            self.read.on_pull_request = true;
+        }
+    }
+
+    /// A line under `jobs:`: a job's header at the first indent there, else its body.
+    fn jobs_line(&mut self, at: usize, content: &str) {
+        let headers = *self.jobs_at.get_or_insert(at);
+        if at <= headers {
+            self.finish_job();
+            self.job = Some(Open {
+                job: Job {
+                    name: content.trim_end_matches(':').to_string(),
+                    condition: None,
+                },
+                keys: None,
+                runs: false,
+            });
+        } else if let Some(open) = self.job.as_mut() {
+            open.line(at, content);
+        }
+    }
+
+    fn line(&mut self, at: usize, content: &'a str) {
         if at == 0 {
-            finish(job.take(), &mut read);
-            top = content
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .trim_matches(['"', '\'']);
-            if top == "on" && content.contains("pull_request") {
-                read.on_pull_request = true;
-            }
-            continue;
+            return self.top_line(content);
         }
-        match top {
+        match self.top {
             "on" | "true" if content.trim_start_matches("- ").starts_with("pull_request") => {
-                read.on_pull_request = true;
+                self.read.on_pull_request = true;
             }
-            "jobs" if job_indent.is_none_or(|i| at <= i) => {
-                finish(job.take(), &mut read);
-                job_indent = Some(at);
-                let name = content.trim_end_matches(':').to_string();
-                job = Some((
-                    Job {
-                        name,
-                        condition: None,
-                    },
-                    false,
-                ));
-            }
-            "jobs" => {
-                if let Some((each, runs)) = job.as_mut() {
-                    let key = content.trim_start_matches("- ");
-                    if at == job_indent.unwrap_or_default() + 2 && key.starts_with("if:") {
-                        each.condition = Some(key["if:".len()..].trim().to_string());
-                    }
-                    *runs |= content.contains("leima check");
-                }
-            }
+            "jobs" => self.jobs_line(at, content),
             _ => {}
         }
     }
-    finish(job, &mut read);
-    read
+}
+
+/// A workflow's text read for the gate, line by line: the top-level `on:` and the jobs under
+/// `jobs:`, each with its own `if:`, whatever the indent the workflow uses.
+pub fn read(text: &str) -> Read {
+    let mut reading = Reading::default();
+    for line in text.lines() {
+        if let Some(at) = indent(line) {
+            reading.line(at, line.trim());
+        }
+    }
+    reading.finish_job();
+    reading.read
 }
 
 #[cfg(test)]
@@ -137,6 +182,34 @@ mod tests {
         );
         assert!(text.contains("/v1.2.3/paja-1.2.3-x86_64-unknown-linux-gnu.tar.gz"));
         assert!(text.starts_with("# Leima's gate"));
+        // The archive is checked against the release's SHA256SUMS before it is unpacked.
+        let fetched = text.find("/SHA256SUMS\"").expect("fetches SHA256SUMS");
+        let checked = text.find("sha256sum -c").expect("checks the archive");
+        let unpacked = text.find("tar -xzf").expect("unpacks the archive");
+        assert!(fetched < checked && checked < unpacked, "{text}");
+    }
+
+    #[test]
+    fn a_four_space_jobs_condition_is_read() {
+        let text = "on:\n    pull_request:\njobs:\n    gate:\n        if: false\n        \
+                    steps:\n            - run: leima check\n";
+        let read = read(text);
+        assert_eq!(read.jobs.len(), 1, "{read:?}");
+        assert_eq!(read.jobs[0].condition.as_deref(), Some("false"));
+        let workflows = [("w.yml".to_string(), text.to_string())];
+        assert_eq!(
+            crate::doctor::judge::ci(&workflows).status,
+            crate::doctor::Status::Failed
+        );
+    }
+
+    #[test]
+    fn a_steps_condition_in_a_compact_list_is_not_the_jobs() {
+        let text = "on:\n  pull_request:\njobs:\n  gate:\n    steps:\n    - if: always()\n      \
+                    run: leima check\n";
+        let read = read(text);
+        assert_eq!(read.jobs.len(), 1, "{read:?}");
+        assert_eq!(read.jobs[0].condition, None);
     }
 
     #[test]

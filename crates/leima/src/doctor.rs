@@ -25,7 +25,17 @@ pub struct Report {
     pub holds: bool,
 }
 
-/// The workflows on `commit`, each its path and text.
+/// The paths [`judge::guarded`] judges on `commit` of the repository at `repo`.
+pub fn guarded_paths(repo: &Path, commit: &str) -> Result<Vec<String>> {
+    let has_settings = git::show_at(repo, commit, settings::PATH)?.is_some();
+    Ok(judge::guarded_paths(
+        has_settings,
+        &workflows(repo, commit)?,
+    ))
+}
+
+/// The workflows on `commit` of the repository at `repo`, each its path and text, as the
+/// checks of [`judge`] that read them take them.
 fn workflows(repo: &Path, commit: &str) -> Result<Vec<(String, String)>> {
     let mut found = Vec::new();
     for listed in git::listed(repo, commit, &[workflow::FOLDER])? {
@@ -39,32 +49,50 @@ fn workflows(repo: &Path, commit: &str) -> Result<Vec<(String, String)>> {
     Ok(found)
 }
 
-/// The hook's self-test in open mode, run as the harness runs it (`leima hook` through the
-/// hook shell, in the worktree): what it must block it blocks, and off the default branch it
-/// lets the branch's own push through.
-fn self_test(repo: &Path, default: &str) -> Result<(), String> {
-    let branch =
-        git::stdout_of(repo, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
-    let (blocked, push) = crate::hook::self_test_open(repo, &branch, default, "leima-doctor");
+/// The hook's self-test in open mode, run as the harness runs it for a session (`leima hook`
+/// through the hook shell), in a scratch worktree detached at the default branch's `commit`,
+/// since open mode refuses every call of a session on the default branch itself: what it must
+/// block it blocks, and a read-only call it lets through, so a hook that can't start (and so
+/// blocks everything) fails. The worktree is removed after.
+fn self_test(repo: &Path, commit: &str, default: &str) -> Result<(), String> {
+    let common = git::common_dir(repo).map_err(|err| format!("{err:#}"))?;
+    let scratch = common
+        .join("leima")
+        .join("tmp")
+        .join(format!("doctor-{}", std::process::id()));
+    let place = scratch.display().to_string();
+    git::stdout_of(repo, &["worktree", "add", "-q", "--detach", &place, commit])
+        .map_err(|err| format!("making a scratch worktree for the self-test: {err:#}"))?;
+    let tested = self_test_in(&scratch, default);
+    let removed = git::stdout_of(repo, &["worktree", "remove", "--force", &place]);
+    tested?;
+    removed
+        .map(|_| ())
+        .map_err(|err| format!("removing {place}: {err:#}; run `git worktree prune`"))
+}
+
+/// [`self_test`]'s calls, in the worktree at `scratch`.
+fn self_test_in(scratch: &Path, default: &str) -> Result<(), String> {
+    const SESSION: &str = "leima-doctor";
+    let (blocked, _) = crate::hook::self_test_open(scratch, "", default, SESSION);
     let mut calls: Vec<(String, i32)> = blocked.into_iter().map(|b| (b, 2)).collect();
-    if !branch.is_empty() && branch != default {
-        calls.push((push, 0));
-    }
+    calls.push((crate::hook::self_test_open_allowed(scratch, SESSION), 0));
     for (input, want) in calls {
-        let code = run_hook(repo, &input).map_err(|err| format!("{err:#}"))?;
+        let (code, said) = run_hook(scratch, &input).map_err(|err| format!("{err:#}"))?;
         if code != Some(want) {
             let what = if want == 0 { "blocked" } else { "let through" };
             return Err(format!(
-                "`{}` {what} the call {input} (exit {code:?})",
-                settings::PRE_TOOL_USE
+                "`{}` {what} the call {input} (exit {code:?}): {}",
+                settings::PRE_TOOL_USE,
+                said.trim()
             ));
         }
     }
     Ok(())
 }
 
-/// The registered hook's exit code for one call.
-fn run_hook(repo: &Path, input: &str) -> Result<Option<i32>> {
+/// The registered hook's exit code for one call, and what it said on stderr.
+fn run_hook(repo: &Path, input: &str) -> Result<(Option<i32>, String)> {
     let mut cmd = crate::platform::hook_shell(settings::PRE_TOOL_USE)?;
     cmd.current_dir(repo)
         .stdin(Stdio::piped())
@@ -74,7 +102,8 @@ fn run_hook(repo: &Path, input: &str) -> Result<Option<i32>> {
         &mut cmd,
         Some(input.as_bytes().to_vec()),
     )?;
-    Ok(output.status.code())
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    Ok((output.status.code(), said))
 }
 
 /// Check the set-up of the repository whose checkout is at `repo`, asking `forge` for the
@@ -88,17 +117,17 @@ pub fn doctor(repo: &Path, forge: &dyn Forge) -> Result<Report> {
         );
     };
     let name = git::default_branch_name(repo)?;
-    let read = crate::kaava::read(repo, &commit, &on).map_err(|err| err.to_string());
+    let read = crate::kaava::read(repo, &commit, &on);
     let mut findings = vec![judge::standard(&on, &read)];
     let settings_text = git::show_at(repo, &commit, settings::PATH)?;
     let registered = settings::registered(settings_text.as_deref());
     let tested = registered
         .is_ok_and(|r| r.pre_tool_use)
-        .then(|| self_test(repo, &name));
+        .then(|| self_test(repo, &commit, &name));
     findings.push(judge::hook(&on, settings_text.as_deref(), tested.as_ref()));
     let workflows = workflows(repo, &commit)?;
     if let Ok(kaava) = &read {
-        let paths: Vec<String> = workflows.iter().map(|(path, _)| path.clone()).collect();
+        let paths = judge::guarded_paths(settings_text.is_some(), &workflows);
         findings.push(judge::guarded(kaava, &paths));
     }
     findings.push(judge::ci(&workflows));

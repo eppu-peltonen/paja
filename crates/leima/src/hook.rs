@@ -41,7 +41,7 @@ mod words;
 use commands::{decode_programs, valid_program};
 pub use commands::{encode_programs, Commands, COMMANDS_FILE};
 pub use entry::{run, run_open, Args, OpenBounds, HOOK_DEADLINE_SECS};
-pub use open::{self_test_open, Open};
+pub use open::{self_test_open, self_test_open_allowed, Open};
 pub use protected::{
     encode as encode_protected, parse as parse_protected, parse_in as parse_protected_in,
     PROTECTED_FILE, RUST_NAMES,

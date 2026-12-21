@@ -61,7 +61,7 @@ fn the_report_names_what_was_written_and_what_comes_next() {
             path: settings::PATH.into(),
             how: How::Merged,
         }],
-        next: next_steps(BRANCH, true, Folder::Leima),
+        next: next_steps(BRANCH, true, Folder::Leima, false),
     };
     let text = describe(&report);
     assert!(text.contains("added to .claude/settings.json"), "{text}");

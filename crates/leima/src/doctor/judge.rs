@@ -59,8 +59,8 @@ fn not(part: Part, status: Status, detail: impl Into<String>, fix: impl Into<Str
     }
 }
 
-/// The default branch's standard: read, or why not.
-pub fn standard(on: &str, read: &Result<Kaava, String>) -> Finding {
+/// The default branch's standard: read, or why not and which file to fix.
+pub fn standard(on: &str, read: &Result<Kaava, kaava::Unreadable>) -> Finding {
     match read {
         Ok(kaava) => ok(
             Part::Standard,
@@ -74,7 +74,15 @@ pub fn standard(on: &str, read: &Result<Kaava, String>) -> Finding {
             Part::Standard,
             Status::Failed,
             format!("the standard on {on} doesn't parse: {why}"),
-            "fix the file it names on a branch, and land that change",
+            match &why.path {
+                Some(path) => format!(
+                    "fix {path} on a branch and land that change (`leima kaava` shows the \
+                     standard)"
+                ),
+                None => "fix the standard as the error says, on a branch, and land that change \
+                         (`leima kaava` shows it)"
+                    .to_string(),
+            },
         ),
     }
 }
@@ -129,15 +137,26 @@ pub fn hook(
     }
 }
 
-/// Whether the settings and `workflows` (paths) are high risk, or named protected, by the
+/// The paths [`guarded`] judges: the harness's settings when the commit has them
+/// (`has_settings`), and each workflow's (`workflows`, each its path and text).
+pub fn guarded_paths(has_settings: bool, workflows: &[(String, String)]) -> Vec<String> {
+    let settings = has_settings.then(|| settings::PATH.to_string());
+    settings
+        .into_iter()
+        .chain(workflows.iter().map(|(path, _)| path.clone()))
+        .collect()
+}
+
+/// Whether `paths` (from [`guarded_paths`]) are high risk, or named protected, by the
 /// standard's own lists: the reviewers guard those where the hook doesn't run.
-pub fn guarded(kaava: &Kaava, workflows: &[String]) -> Finding {
-    let paths = std::iter::once(settings::PATH.to_string()).chain(workflows.iter().cloned());
+pub fn guarded(kaava: &Kaava, paths: &[String]) -> Finding {
     let bare: Vec<String> = paths
+        .iter()
         .filter(|path| {
             let named = |part: &str| kaava.protected.iter().any(|n| n.eq_ignore_ascii_case(part));
             !kaava::is_high_risk(path, &kaava.high_risk) && !path.split('/').any(named)
         })
+        .cloned()
         .collect();
     if bare.is_empty() {
         return ok(
