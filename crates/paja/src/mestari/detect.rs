@@ -30,7 +30,7 @@ pub(super) fn not_set_up(branch: &str) -> String {
     format!(
         "Paja isn't set up for this repository yet: {} isn't on {branch}; run `paja run` (or press \
          Start in Paja Desk), which sets it up first, or `paja init`",
-        leima::kaava::File::Checks.path_in(leima::kaava::Folder::Paja)
+        super::CHECKS_FILE
     )
 }
 
@@ -103,10 +103,8 @@ fn start_clone(
     }
     let envs = home.envs_dir();
     std::fs::create_dir_all(&envs).with_context(|| format!("creating {}", envs.display()))?;
-    // The skeleton's own commands file, which `paja init` writes in `.paja/` and hasn't
-    // committed yet, names the programs its checks run.
-    let file = leima::kaava::File::Commands.path_in(leima::kaava::Folder::Paja);
-    let commands = std::fs::read_to_string(dir.join(file)).ok();
+    // The skeleton's own `.paja/commands`, not yet committed, names the programs its checks run.
+    let commands = std::fs::read_to_string(dir.join(crate::hook::COMMANDS_FILE)).ok();
     let programs = crate::hook::Commands::parse(commands.as_deref())
         .map(|c| c.builder)
         .unwrap_or_else(|_| vec!["cargo".to_string()]);

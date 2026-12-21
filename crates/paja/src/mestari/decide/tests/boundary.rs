@@ -2,12 +2,12 @@
 //! for them at its merge.
 
 use super::{approval, land, reviewed, state};
-use leima::kaava::boundary_touched;
-
-use crate::mestari::decide::{decide, Checks, Happened, Landed, Phase, RoundEnd, Then};
+use crate::mestari::decide::{
+    boundary_list, boundary_touched, decide, Checks, Happened, Landed, Phase, RoundEnd, Then,
+};
 
 fn touched(paths: &[&str], file: Option<&str>) -> Vec<String> {
-    boundary_touched(paths, &leima::kaava::lines(file.unwrap_or_default()))
+    boundary_touched(paths, &boundary_list(file))
 }
 
 const BOUNDARY: &str =
@@ -38,15 +38,9 @@ fn an_empty_or_missing_boundary_list_names_no_path() {
     assert!(touched(&paths, None).is_empty());
 }
 
-/// Checks that passed on a high-risk change touching the `boundary` paths.
 fn passed_touching(boundary: &[&str]) -> Happened {
-    let need = if boundary.is_empty() {
-        leima::review::Need::HighRisk
-    } else {
-        leima::review::Need::Boundary
-    };
     Happened::Checks(Checks::Passed {
-        need,
+        risky: true,
         rewritten: false,
         boundary: boundary.iter().map(|p| p.to_string()).collect(),
     })
@@ -57,29 +51,10 @@ fn an_approved_change_at_the_boundary_is_held_for_the_person() {
     let (_, checked) = decide(state(), 1, passed_touching(&["crates/paja/src/hook.rs"]));
     let (then, _) = reviewed(checked, 1, vec![land(), land()]);
     assert!(matches!(then, Then::Hold(Some(RoundEnd::Noted { .. }))));
-    // A high-risk change is held too: its two reviewers are one maker's, so Leima's gate wants
-    // the owner's approval as its second view.
+    // Elsewhere it lands as before.
     let (_, checked) = decide(state(), 1, passed_touching(&[]));
     let (then, _) = reviewed(checked, 1, vec![land(), land()]);
-    assert!(matches!(then, Then::Hold(Some(_))));
-    // A standard-risk change lands on its one reviewer's approval.
-    let standard = Happened::Checks(Checks::Passed {
-        need: leima::review::Need::Standard,
-        rewritten: false,
-        boundary: Vec::new(),
-    });
-    let (_, checked) = decide(state(), 1, standard);
-    let (then, _) = reviewed(checked, 1, vec![land()]);
     assert!(matches!(then, Then::Land(Some(_))));
-}
-
-#[test]
-fn the_owner_s_approval_lands_a_held_high_risk_change() {
-    let mut approved = state();
-    approved.approval = Some(approval(2));
-    approved.person_approved = true;
-    let (then, _) = decide(approved, 1, passed_touching(&[]));
-    assert!(matches!(then, Then::Land(None)));
 }
 
 #[test]

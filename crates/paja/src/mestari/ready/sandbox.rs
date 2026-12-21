@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{failed, ok, run, text, warning, Check, SANDBOX};
+use super::{failed, lines, ok, run, show, text, warning, Check, SANDBOX};
 use crate::sandbox::{UnattendedHost, Why};
 
 /// Where `paja run` would put agents and checks now, and whether the program for it works.
@@ -114,12 +114,11 @@ pub(super) fn unreadable(repo: &Path, commit: &str, rev: &str) -> Option<Check> 
     if crate::sandbox::chosen().why != Why::Bwrap {
         return None;
     }
-    let kaava = leima::kaava::read(repo, commit, rev).ok()?;
-    if !kaava.has(leima::kaava::File::Checks) {
-        return None;
-    }
-    let file = kaava.path(leima::kaava::File::Commands);
-    let (checks, programs) = (kaava.checks, kaava.commands.builder);
+    let checks = lines(&show(repo, commit, crate::mestari::CHECKS_FILE).ok()??);
+    let commands = show(repo, commit, crate::hook::COMMANDS_FILE).ok()?;
+    let programs = crate::hook::Commands::parse(commands.as_deref())
+        .ok()?
+        .builder;
     let out_of_reach = crate::sandbox::unreadable_checks(&checks, &programs);
     (!out_of_reach.is_empty()).then(|| {
         warning(
@@ -129,7 +128,7 @@ pub(super) fn unreadable(repo: &Path, commit: &str, rev: &str) -> Option<Check> 
                  outside the system, the toolchain and the folders of {}'s programs (a folder that \
                  is, holds or is inside your home folder or Paja's home, or is relative, is never \
                  readable): {}",
-                file,
+                crate::hook::COMMANDS_FILE,
                 out_of_reach
                     .iter()
                     .map(|c| format!("`{c}`"))
@@ -139,7 +138,7 @@ pub(super) fn unreadable(repo: &Path, commit: &str, rev: &str) -> Option<Check> 
             format!(
                 "list the program in {} on the default branch (its folder is then readable), move \
                  it out of your home folder, or set {}=off to run the checks on the host",
-                file,
+                crate::hook::COMMANDS_FILE,
                 crate::sandbox::BWRAP_VAR
             ),
         )

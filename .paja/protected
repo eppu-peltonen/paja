@@ -1,0 +1,11 @@
+# Names of files that only configure the checks (the formatter, the linter and the toolchain
+# they run on), one per line. The deny-list hook refuses an agent's write to a file or directory
+# of these names, at any depth, in any letter case; .git, .github, .claude and .gitattributes
+# always count. Read from main, never from the branch under review. Each is in .paja/high-risk.
+.cargo
+rust-toolchain
+rust-toolchain.toml
+rustfmt.toml
+.rustfmt.toml
+clippy.toml
+.clippy.toml

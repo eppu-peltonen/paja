@@ -29,11 +29,11 @@ pub(super) mod spent;
 mod stream;
 mod usage_check;
 pub(super) use claude_code::{usage_check, ClaudeCode};
-pub use deny_list::hook;
 #[cfg(test)]
 use deny_list::Allowed;
 use deny_list::{after_session, settings_on, stop_marked, HookedAgent};
 pub(super) use deny_list::{check_agent_sandbox, check_hook};
+pub use deny_list::{quick_commands, stop_hook, QUICK_FILE};
 #[cfg(test)]
 use harness::{command_line_length, COMMAND_LINE_BUDGET};
 use harness::{fit_harness, RemoveOnDrop};

@@ -1,5 +1,5 @@
 //! Setting a repository up as the first step of its run: `paja run` (and Start in Paja Desk) on
-//! a repository whose default branch has no checks (in `.leima/` or `.paja/`) opens Paja's setup pull request as
+//! a repository whose default branch has no `.paja/checks` opens Paja's setup pull request as
 //! `paja init` does, or takes the one an earlier start left open, waits for its CI, merges it and
 //! goes on to the run. Starting the run is the person's go-ahead for the setup.
 
@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Result};
 
 use super::pull_request::open_pull_request;
-use super::{checks_paths, git, git_succeeds, Options, BRANCH, CHECKS_FILE};
+use super::{git, git_succeeds, Options, BRANCH, CHECKS_FILE};
 use crate::ahjo;
-use crate::forge::Forge;
+use crate::forge::{Forge, GhForge};
 use crate::home::Home;
 use crate::mestari::{step_stopped, wait_for_ci, Ci, CiTimedOut};
 
@@ -18,7 +18,7 @@ use crate::mestari::{step_stopped, wait_for_ci, Ci, CiTimedOut};
 const CI_MINUTES: u64 = 60;
 
 /// The name of the default branch of the repository at `repo` when Paja isn't set up there: it
-/// has the standard's checks in neither `.leima/` nor `.paja/`. None when Paja is set up, and when the branch can't be read here (no
+/// has no `.paja/checks`. None when Paja is set up, and when the branch can't be read here (no
 /// checkout, no `origin`, no default branch), which the run itself then reports. The branch is
 /// read as the run reads it ([`ahjo::default_branch`]); only a repository that lacks the file
 /// is fetched to make sure, so a set-up repository's run fetches as it always has.
@@ -31,10 +31,9 @@ fn not_set_up(home: &Home, repo: &Path) -> Result<Option<String>> {
     }
     let lacks = || {
         let (commit, rev) = ahjo::default_branch(&ok).ok().flatten()?;
-        for path in checks_paths() {
-            if ahjo::show_at(ok.path(), &commit, &path).ok()?.is_some() {
-                return None;
-            }
+        let file = ahjo::show_at(ok.path(), &commit, CHECKS_FILE).ok()?;
+        if file.is_some() {
+            return None;
         }
         // `origin/HEAD` stands for the branch it points at, which GitHub is asked by name.
         let rev = if rev == "origin/HEAD" {
@@ -129,7 +128,7 @@ fn confirmed(branch: &str) -> Result<bool> {
 }
 
 /// Set the repository at `repo` up for Paja on its default branch `branch`, which has no
-/// checks: open the setup pull request (or take the open one), wait for its CI and merge
+/// `.paja/checks`: open the setup pull request (or take the open one), wait for its CI and merge
 /// it. Each stage writes a progress line on stderr.
 fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
     let progress = crate::mestari::progress;
@@ -139,16 +138,17 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
     ));
     let ok = ahjo::untampered(home, repo)?;
     let top = PathBuf::from(git(ok.path(), &["rev-parse", "--show-toplevel"])?);
-    let local = checks_paths().into_iter().find(|path| {
-        git_succeeds(
-            &top,
-            &["cat-file", "-e", &format!("refs/heads/{branch}:{path}")],
-        )
-    });
-    if let Some(path) = local {
+    if git_succeeds(
+        &top,
+        &[
+            "cat-file",
+            "-e",
+            &format!("refs/heads/{branch}:{CHECKS_FILE}"),
+        ],
+    ) {
         bail!(
-            "{path} is on your local {branch} in {} but not on origin's; push {branch}, then \
-             start again",
+            "{CHECKS_FILE} is on your local {branch} in {} but not on origin's; push {branch}, \
+             then start again",
             top.display()
         );
     }
@@ -201,7 +201,7 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
         crate::mestari::lines(&checks).join("; "),
         or_none(&crate::mestari::lines(&commands).join(", "))
     ));
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let head_ci = ahjo::show_at(&top, &head, crate::mestari::CI_FILE)?.unwrap_or_default();
     let ci_none = matches!(
         crate::mestari::parse_ci(&head_ci),

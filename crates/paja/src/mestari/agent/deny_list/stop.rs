@@ -1,5 +1,5 @@
 //! The stop hook: when a `build` or `fix` session on Claude Code wants to stop, `paja hook --stop
-//! <config>` runs Vasara's structure check and the project's quick checks (the standard's `quick` file on the
+//! <config>` runs Vasara's structure check and the project's quick checks (`.paja/quick` on the
 //! default branch) on the worktree, where Vasara would run them, and sends the session back to fix
 //! what fails, so a format or lint failure is fixed in the session that made it. After
 //! [`TRIES`] failures it lets the session stop and Vasara judges the commit as ever. Mestari
@@ -16,13 +16,15 @@ use serde_json::{json, Value};
 
 use crate::mestari::agent::git_identity;
 use crate::mestari::builder::ASK;
-use crate::mestari::checks::InSandbox;
+use crate::mestari::checks::run_checks_in;
 use crate::mestari::git;
 use crate::mestari::problems::PROBLEM;
+use crate::mestari::read_from_base;
 use crate::sandbox::{Backend, Choice, Sandbox, Why};
-use leima::check::{Ended, Outcome};
-use leima::kaava::{File, Kaava};
 
+/// The project's quick checks: one shell command per line, each cheap enough to run every time a
+/// builder stops. Read from the default branch; without it there is no stop hook.
+pub const QUICK_FILE: &str = ".paja/quick";
 /// How many failures in one session send it back; the last lets it stop.
 const TRIES: u32 = 3;
 /// How long one quick check may run in the hook.
@@ -37,16 +39,23 @@ const STATE_NAME: &str = "quick-state.json";
 /// What the structure check calls the branch its rules come from.
 const BASE_NAME: &str = "the default branch";
 
-/// What the hook is given: the worktree, the base it compares with (whose standard gives the
-/// structure rules), the quick checks read from it and the file they came from, and where the
-/// checks run (`bwrap`'s program, or the host).
+/// `.paja/quick`'s commands: one per line, blank lines and `#` comments left out.
+pub fn quick_commands(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// What the hook is given: the worktree, the base it compares with, the quick checks and
+/// structure rules read from the base, and where the checks run (`bwrap`'s program, or the host).
 #[derive(Debug, Serialize, Deserialize)]
 pub(in crate::mestari) struct Config {
     root: PathBuf,
     base: String,
     commands: Vec<String>,
-    /// Where the quick checks were read from (`.paja/quick`), for messages.
-    quick: String,
+    structure: Option<String>,
     bwrap: Option<String>,
     programs: Vec<String>,
     /// How long one check, and all of them, may run, in seconds.
@@ -54,11 +63,9 @@ pub(in crate::mestari) struct Config {
 }
 
 /// The stop hook's configuration for a builder in `root` that may run `programs`, when
-/// the standard on `base` has quick checks; `None` without them, or in a sandbox, where no hook
-/// runs.
+/// `.paja/quick` is on `base`; `None` without it, or in a sandbox, where no hook runs.
 pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<Option<Config>> {
-    let kaava = leima::kaava::read(root, base, base)?;
-    if !kaava.has(File::Quick) {
+    let Some(text) = read_from_base(root, base, QUICK_FILE)? else {
         return Ok(None);
     };
     let sandbox = crate::sandbox::current();
@@ -72,8 +79,7 @@ pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<
             } => Some(program),
             _ => anyhow::bail!(
                 "the checks run under `bwrap`, but Paja can't tell which `bwrap` for the stop \
-                 hook; set PAJA_BWRAP to its path, or remove {} from the default branch",
-                kaava.path(File::Quick)
+                 hook; set PAJA_BWRAP to its path, or remove {QUICK_FILE} from the default branch"
             ),
         },
         Backend::Sandbox => return Ok(None),
@@ -81,8 +87,8 @@ pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<
     Ok(Some(Config {
         root: root.to_path_buf(),
         base: base.to_string(),
-        quick: kaava.path(File::Quick),
-        commands: kaava.quick,
+        commands: quick_commands(&text),
+        structure: read_from_base(root, base, crate::structure::STRUCTURE_FILE)?,
         bwrap,
         programs: programs.to_vec(),
         limits: (COMMAND_SECS, HOOK_SECS),
@@ -221,7 +227,7 @@ fn last_in_transcript(transcript: &str) -> Option<String> {
 /// `paja hook --stop <config>`: judge the session that wants to stop, with Claude Code's input on
 /// stdin. 0 lets it stop; 2 sends it back, with what failed on stderr. A hook that can't judge
 /// lets the session stop and records why, since Vasara judges the commit anyway.
-pub(super) fn stop_hook(config: &Path) -> ExitCode {
+pub fn stop_hook(config: &Path) -> ExitCode {
     let mut input = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
     let input: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
@@ -280,6 +286,9 @@ fn judge(config: &Path, input: &Value, problems: &mut Vec<String>) -> Result<Opt
     if nothing_to_check(changed(&config)?, last_message(input).as_deref()) {
         return Ok(None);
     }
+    if let Some(failure) = structure_failure(&config)? {
+        return Ok(Some(failure));
+    }
     quick_failure(&config, started, problems)
 }
 
@@ -291,6 +300,17 @@ fn changed(config: &Config) -> Result<bool> {
         &["ls-files", "--others", "--exclude-standard"],
     )?;
     Ok(!diff.trim().is_empty() || !new.trim().is_empty())
+}
+
+/// Vasara's structure check of the worktree as it stands, uncommitted edits included, by the
+/// rules on the base.
+fn structure_failure(config: &Config) -> Result<Option<String>> {
+    let Some(text) = &config.structure else {
+        return Ok(None);
+    };
+    let rules = crate::structure::parse(text, BASE_NAME)?;
+    let judgement = crate::structure::check_worktree(&config.root, &rules, &config.base)?;
+    Ok((!judgement.failed.is_empty()).then(|| crate::structure::feedback(&judgement, BASE_NAME)))
 }
 
 /// Where the checks run: under `bwrap` when Vasara's do, else on the host.
@@ -310,49 +330,42 @@ fn sandbox_for(config: &Config) -> Result<std::sync::Arc<dyn Sandbox>> {
     crate::sandbox::start(&choice, &[], None, &config.programs, Path::new(&common))
 }
 
-/// What `leima check --quick` finds in the worktree ([`leima::check::quick`]): the structure
-/// check's failure, else the first quick check's, each check run where Vasara runs its checks
-/// within its own time and the hook's.
+/// The first quick check that fails, run where Vasara runs its checks, each within its own time
+/// and the hook's.
 fn quick_failure(
     config: &Config,
     started: Instant,
     problems: &mut Vec<String>,
 ) -> Result<Option<String>> {
-    // The structure rules from the base's standard; the quick checks Mestari gave the session.
-    let kaava = leima::kaava::read(&config.root, &config.base, BASE_NAME)?;
-    let kaava = Kaava {
-        quick: config.commands.clone(),
-        ..kaava
-    };
     let sandbox = sandbox_for(config)?;
     let identity = git_identity(&config.root);
     let (command_secs, hook_secs) = config.limits;
     let hook_ends = started + Duration::from_secs(hook_secs);
-    let mut shell = InSandbox::new(&*sandbox, &config.root, &identity, |cmd| {
-        if Instant::now() >= hook_ends {
-            return Ok(Ended::NoTimeLeft);
-        }
+    for check in &config.commands {
         let ends = hook_ends.min(Instant::now() + Duration::from_secs(command_secs));
-        let ended = crate::platform::output_until_stopped_or(cmd, ends)?;
-        Ok(match ended.timed_out {
-            true => Ended::TimedOut(ended.output),
-            false => Ended::Exited(ended.output),
-        })
-    })?;
-    let head = leima::git::commit_of(&config.root, "HEAD")?;
-    let report = leima::check::quick(&config.root, &head, (&kaava, BASE_NAME), &mut shell)?;
-    let timed_out = report
-        .checks
-        .iter()
-        .filter(|c| c.outcome == Outcome::TimedOut);
-    for checked in timed_out {
-        problems.push(format!(
-            "Paja's quick check `{}` ran out of time in the stop hook ({command_secs} s a check, \
-             {hook_secs} s in all) and counted as passed; make it quicker or take it out of {}",
-            checked.command, config.quick
-        ));
+        let mut timed_out = false;
+        let checks = std::slice::from_ref(check);
+        let failed = run_checks_in(&*sandbox, &config.root, &identity, checks, |cmd| {
+            let ended = crate::platform::output_until_stopped_or(cmd, ends)?;
+            timed_out = ended.timed_out;
+            Ok(ended.output)
+        })?;
+        if timed_out {
+            problems.push(format!(
+                "Paja's quick check `{check}` ran out of time in the stop hook ({command_secs} s \
+                 a check, {hook_secs} s in all) and counted as passed; make it quicker or take it \
+                 out of {QUICK_FILE}"
+            ));
+            if Instant::now() >= hook_ends {
+                return Ok(None);
+            }
+            continue;
+        }
+        if let Some(failed) = failed {
+            return Ok(Some(failed.feedback()));
+        }
     }
-    Ok(report.failure)
+    Ok(None)
 }
 
 #[cfg(test)]

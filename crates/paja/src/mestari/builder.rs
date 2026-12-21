@@ -4,9 +4,9 @@
 //! Used by: `mod`, `arbiter`, `review`.
 
 use super::problems::{problems_in, report_problems, Reports, PROBLEM};
-use super::programs_prose;
 use super::session::Answer;
 use super::turns::near_the_limit;
+use super::{programs_prose, QUICK_FILE};
 use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::{self, WorkItem};
 use crate::run::StepUsage;
@@ -87,7 +87,7 @@ fn which_checks(checks: &[String]) -> String {
     format!(
         "Vasara runs every check in `.paja/checks` on the default branch ({checks}) on your \
          commit after you finish, and nothing is reviewed or landed unless they all pass there. \
-         Where the default branch lists quick checks in `.paja/quick`, Paja also runs them when \
+         Where the default branch lists quick checks in `{QUICK_FILE}`, Paja also runs them when \
          you finish, and a failure sends you back to fix it. \
          Before you commit, run the quick ones (format, lint, build) and the tests that cover \
          what you changed, not the whole suite; run the whole suite only when you can't tell \

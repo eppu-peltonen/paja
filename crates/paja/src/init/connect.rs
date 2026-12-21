@@ -277,7 +277,7 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
     }
     let ok = ahjo::untampered(home, path)?;
     let Project { dir, branch, head } = project(path)?;
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
 
     crate::mestari::progress(&format!("init: finding {target} on GitHub"));
     let remote = forge.find_repository(target)?;

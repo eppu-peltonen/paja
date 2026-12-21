@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ahjo::{self, Env};
-use crate::forge::{Forge, RepoSettings};
+use crate::forge::{Forge, GhForge, RepoSettings};
 use crate::gh::{clip, tail};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -27,7 +27,6 @@ pub mod board;
 mod boundary;
 mod builder;
 mod checks;
-mod config;
 mod decide;
 mod detect;
 mod environment;
@@ -65,27 +64,26 @@ mod triage;
 mod turns;
 mod usage;
 mod vcs;
-mod verdict;
 mod world;
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 #[cfg(test)]
 use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT_MAX};
-pub use agent::hook;
 #[cfg(test)]
 use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
     keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
+pub use agent::{quick_commands, stop_hook, QUICK_FILE};
 use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 use builder::{another_round, builder_prompt, resumed_round, Built};
 use checks::hidden_index_flags;
-use config::{read_config, Config};
+pub(crate) use decide::{boundary_list, is_high_risk, names_part};
 use decide::{
-    decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened, Landed, Phase,
-    Prior, Reviewed, RoundEnd, RunState, Then,
+    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
+    Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
 pub use detect::{init_agent, scratch_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
@@ -100,7 +98,6 @@ pub use land::ci::mode::CI_FILE;
 pub(crate) use land::ci::mode::{parse_ci, CiMode};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 use land::{comment, land_turn, parked_line, tell, Landing};
-use leima::kaava::boundary_touched;
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
@@ -121,7 +118,6 @@ use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
 use vcs::{review_diff, section_names};
-use verdict::{record_reviewed, Read};
 use world::{with_room, Live, Roomy, ToLand, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
@@ -133,6 +129,13 @@ pub use usage::{
 
 /// Most build rounds before a run escalates instead of trying again.
 pub const MAX_ROUNDS: u32 = 5;
+/// Vasara's checks: one shell command per line, read from the base commit.
+pub const CHECKS_FILE: &str = ".paja/checks";
+/// Path prefixes that make a change high risk (two reviewers), read from the base commit.
+pub const HIGH_RISK_FILE: &str = ".paja/high-risk";
+/// The safety boundary's path prefixes: a change touching one lands only once the person
+/// approves it. Each is high risk too. Read from the base commit.
+pub const BOUNDARY_FILE: &str = ".paja/boundary";
 /// The model and effort for each agent role, read from the base commit.
 pub const MODELS_FILE: &str = ".paja/models";
 /// How much of each agent session behind a change is published (`sessions = summary`, `full`
@@ -658,7 +661,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     }
     let ok = ahjo::untampered(home, &repo)?;
     let key = ok.key().to_string();
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     // Once per pass: the default branch and the merge methods the repository allows.
     let target = forge.settings()?;
     let branch = target.branch.as_str();
@@ -901,14 +904,75 @@ struct Unrecorded {
 /// passes.
 fn comment_on(home: &Home, repo: &Path, number: u64, body: &str) -> Result<()> {
     let ok = ahjo::untampered(home, repo)?;
-    follow_ups::comment_on_issue(&ok.forge(home), number, body)
+    follow_ups::comment_on_issue(&GhForge::new(home, &ok), number, body)
 }
 
 /// The default branch and merge methods of the repository checked out at `repo`, asked of its
 /// forge once the tamper check passes.
 fn repo_settings(home: &Home, repo: &Path) -> Result<RepoSettings> {
     let ok = ahjo::untampered(home, repo)?;
-    ok.forge(home).settings()
+    GhForge::new(home, &ok).settings()
+}
+
+/// Vasara's check commands, the high-risk paths and the model per role, as the default branch
+/// has them.
+struct Config {
+    ci: CiMode,
+    /// How long to wait for a pull request's CI, in minutes.
+    ci_wait: u64,
+    checks: Vec<String>,
+    /// Vasara's structure rules (`.paja/structure`), none when the file is missing.
+    structure: Vec<crate::structure::Rule>,
+    high_risk: Vec<String>,
+    /// The safety boundary's path prefixes (`.paja/boundary`), none when the file is missing.
+    boundary: Vec<String>,
+    models: Models,
+    commands: crate::hook::Commands,
+    target: RepoSettings,
+    /// How much of each agent session is published (`.paja/open`).
+    open: Sessions,
+}
+
+/// Read and check the default branch's configuration once, before an item is claimed: a
+/// mistake there is one fix on that branch, so it stops the pass instead of parking every item
+/// in turn.
+fn read_config(
+    home: &Home,
+    name: &str,
+    repo: &Path,
+    base: &str,
+    target: RepoSettings,
+) -> Result<Config> {
+    let branch = target.branch.as_str();
+    let checks =
+        read_from_base(repo, base, CHECKS_FILE)?.with_context(|| detect::not_set_up(branch))?;
+    let checks: Vec<String> = lines(&checks);
+    if checks.is_empty() {
+        // An empty gate would pass everything; that is never what the branch meant.
+        bail!("{CHECKS_FILE} on {branch} has no commands; add the check commands there");
+    }
+    let structure = read_from_base(repo, base, crate::structure::STRUCTURE_FILE)?;
+    let structure = crate::structure::parse(structure.as_deref().unwrap_or_default(), branch)?;
+    let high_risk = lines(&read_from_base(repo, base, HIGH_RISK_FILE)?.unwrap_or_default());
+    let boundary = boundary_list(read_from_base(repo, base, BOUNDARY_FILE)?.as_deref());
+    let models = models_on(home, name, repo, base, branch)?;
+    let commands = crate::hook::Commands::parse(
+        read_from_base(repo, base, crate::hook::COMMANDS_FILE)?.as_deref(),
+    )?;
+    let (ci, ci_wait) = CiMode::parse(read_from_base(repo, base, CI_FILE)?.as_deref(), branch)?;
+    let open = open_on(repo, base, branch)?;
+    Ok(Config {
+        ci,
+        ci_wait,
+        checks,
+        structure,
+        high_risk,
+        boundary,
+        models,
+        commands,
+        target,
+        open,
+    })
 }
 
 /// What every phase of an item's run is given, the same in every round: the factory's home, the
@@ -1016,7 +1080,6 @@ fn run_item(
     let gate = Gate {
         checks: &config.checks,
         structure: &config.structure,
-        structure_file: &config.structure_file,
         branch: &config.target.branch,
     };
     let to_build = Allowed {
@@ -1517,7 +1580,9 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
         paths: paths_owned,
     })
     .record(ctx.home)?;
-    let need = leima::review::need(&paths, &ctx.config.high_risk, &ctx.config.boundary);
+    let risky = paths
+        .iter()
+        .any(|path| is_high_risk(path, &ctx.config.high_risk));
     let boundary = boundary_touched(&paths, &ctx.config.boundary);
     // A fix that merged or rewrote history isn't a plain diff on what was reviewed.
     let rewritten = match &state.prior {
@@ -1527,7 +1592,7 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
     progress("Vasara's checks passed");
     stop_point()?;
     Ok(Checks::Passed {
-        need,
+        risky,
         rewritten,
         boundary,
     })
@@ -1614,12 +1679,8 @@ fn read_change(
                     &review.problems,
                     &used,
                 );
-                let read = Read {
-                    checked: &state.checked,
-                    used: &used,
-                };
-                record_reviewed(scene, (round, reviewer), &review, &read)?;
                 now.steps.push(used);
+                record_reviewed(scene, round, reviewer, &review)?;
                 let text = review_account(&review);
                 let reviewer = Some(reviewer);
                 record_account(
@@ -1991,6 +2052,20 @@ fn step_of(item: &WorkItem, round: u32, role: &str, on: StepOn) -> crate::run::S
     }
 }
 
+/// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
+/// reviews of the round are still out.
+fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, review: &Review) -> Result<()> {
+    let reviewed = crate::run::Reviewed {
+        repo: Some(scene.item.repo.clone()),
+        number: scene.item.number,
+        round,
+        reviewer: Some(reviewer),
+        verdict: review.verdict.clone(),
+    };
+    RunEvent::Reviewed(reviewed).record(scene.home)?;
+    Ok(())
+}
+
 /// Record that a builder session is about to start, before it does.
 fn record_step_started(
     scene: &Scene,
@@ -2304,8 +2379,6 @@ struct Allowed<'a> {
 struct Gate<'a> {
     checks: &'a [String],
     structure: &'a [crate::structure::Rule],
-    /// Where `structure` was read from (`.paja/structure`), for the feedback.
-    structure_file: &'a str,
     branch: &'a str,
 }
 
@@ -2344,7 +2417,7 @@ fn vasara(
     let checks = gate.checks;
     let judgement = vcs.structure(gate.structure, base, checked)?;
     if !judgement.failed.is_empty() {
-        let failure = crate::structure::feedback(&judgement, gate.structure_file, gate.branch);
+        let failure = crate::structure::feedback(&judgement, gate.branch);
         let verdict = RoundVerdict::Structure;
         return Ok(Judged::Failed { verdict, failure });
     }
@@ -2426,7 +2499,7 @@ fn vasara(
         let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
-    let (checks, structure) = (checks.len(), crate::structure::counts(&judgement));
+    let (checks, structure) = (checks.len(), judgement.counts());
     let repeated = judged.repeated;
     Ok(Judged::Passed(Passed {
         checks,
@@ -3169,7 +3242,17 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_section_in_git_config_is_not_a_configuration_change() {
+    fn nested_configuration_is_high_risk() {
+        let prefixes: Vec<String> = [".cargo/", "CLAUDE.md", "crates/paja/src/hook.rs"]
+            .map(String::from)
+            .to_vec();
+        assert!(super::is_high_risk(
+            "crates/x/.Cargo/config.toml",
+            &prefixes
+        ));
+        assert!(super::is_high_risk("docs/CLAUDE.md", &prefixes));
+        let names: Vec<String> = ["rust-toolchain", ".paja/"].map(String::from).to_vec();
+        assert!(super::is_high_risk("rust-toolchain.toml", &names));
         let dir = std::env::temp_dir().join(format!("paja-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config");
@@ -3195,6 +3278,13 @@ mod tests {
             plain
         );
         std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!super::is_high_risk("src/.pajarc", &names));
+        assert!(super::is_high_risk("crates/paja/src/hook.rs", &prefixes));
+        assert!(!super::is_high_risk("crates/paja/src/jono.rs", &prefixes));
+        assert!(!super::is_high_risk(
+            "other/crates/paja/src/hook.rs",
+            &prefixes
+        ));
     }
 
     use super::*;
@@ -3526,9 +3616,9 @@ mod tests {
     #[test]
     fn the_prompts_fit_this_repositorys_own_checks_and_commands() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let checks = super::lines(&std::fs::read_to_string(root.join(".leima/checks")).unwrap());
+        let checks = super::lines(&std::fs::read_to_string(root.join(".paja/checks")).unwrap());
         let commands = crate::hook::Commands::parse(
-            std::fs::read_to_string(root.join(".leima/commands"))
+            std::fs::read_to_string(root.join(".paja/commands"))
                 .ok()
                 .as_deref(),
         )

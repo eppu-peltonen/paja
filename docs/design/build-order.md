@@ -28,8 +28,7 @@ for now. Autonomy widens only after each step's exit test passes.
    a fine-grained GitHub token limited to the repository being worked on, and pacing that keeps runs inside the account's usage
    limits.
    - *Exit:* a deliberate prompt-injection test cannot reach a secret or push outside its branch.
-6. **Paja Desk, built by Paja** (now archived, see [`archive/README.md`](../../archive/README.md)). Write its specs
-   and let the queue build it on the HTTP API.
+6. **Paja Desk, built by Paja.** Write its specs and let the queue build it on the HTTP API.
    - *Exit:* a night's work can be reviewed and steered from a phone.
 7. **Other projects.** Point Paja at a second repo: a new one starts from a walking skeleton, an existing one gets its
    services, ports and seed data described once. On each model upgrade, run a pruning pass that removes harness pieces
@@ -38,15 +37,14 @@ for now. Autonomy widens only after each step's exit test passes.
 
 ## First release
 
-Before the phone exit of Paja Desk, now archived (step 6), and before step 7's full scope, v0.1 ships Paja for other
-people's projects:
+Before Paja Desk's phone exit (step 6) and before step 7's full scope, v0.1 ships Paja for other people's projects:
 
 - any language, not only Rust;
 - many repositories, not one;
 - `paja init` to add Paja's files to a project and `paja run --check` to check the setup;
 - safe defaults, so a fresh install is fail-closed;
 - usage pacing inside the account's limits;
-- Paja Desk as a desktop app (shipped up to v0.11.0, now archived);
+- Paja Desk as a desktop app;
 - prebuilt binaries;
 - a quickstart.
 

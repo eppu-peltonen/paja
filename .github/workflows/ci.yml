@@ -104,45 +104,35 @@ jobs:
           Write-Output "git: $git"
           cargo nextest run --no-fail-fast --partition "$env:PARTITION"
 
-  leima:
-    # Vasara's verdict as `leima check` gives it: the structure rules, then each check in
-    # .leima/checks, all read from the pull request's base. Leima is built from the base too, so
-    # a change can't alter the tool that judges it.
-    name: leima check
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  desk:
+    # Paja Desk needs a webview to build: WebView2 on Windows, WebKitGTK on Linux. It isn't a
+    # default workspace member, so `check` above covers the core only.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          # The pull request's merge commit and its first parent, the base.
           fetch-depth: 2
-      - run: .github/ci/affected.sh core
+      - run: .github/ci/affected.sh desk
         shell: bash
+      - if: env.AFFECTED == 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
       - if: env.AFFECTED == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - if: env.AFFECTED == 'true'
         uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: leima
+      # `check` formats the whole workspace too, but doesn't run for a change to Desk alone.
       - if: env.AFFECTED == 'true'
-        shell: bash
-        run: |
-          # The base the merge commit was made on, its first parent, which the clone has; a
-          # push judges main by its own standard.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            BASE=$(git rev-parse HEAD^1)
-          else
-            BASE=$(git rev-parse HEAD)
-          fi
-          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
-          cargo build --release -p leima --manifest-path "$RUNNER_TEMP/base/Cargo.toml" \
-            --target-dir "$RUNNER_TEMP/leima-target"
-          leima="$RUNNER_TEMP/leima-target/release/leima"
-          git worktree remove --force "$RUNNER_TEMP/base"
-          if ! "$leima" check --help >/dev/null 2>&1; then
-            echo "::notice::the base's leima has no check command yet, so there is nothing to judge with"
-            exit 0
-          fi
-          "$leima" check --base "$BASE"
+        run: cargo fmt -p paja-desk --check
+      - if: env.AFFECTED == 'true'
+        run: cargo clippy -p paja-desk --all-targets -- -D warnings
+      - if: env.AFFECTED == 'true'
+        run: cargo test -p paja-desk

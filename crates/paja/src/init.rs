@@ -19,6 +19,8 @@ use crate::ahjo::{self, git_command};
 use crate::home::Home;
 use crate::jono::{Labels, LABELS_FILE};
 
+use crate::structure::STRUCTURE_FILE;
+
 mod claude;
 mod connect;
 mod detect;
@@ -58,17 +60,9 @@ pub use terminal::plan_on_terminal;
 use crate::mestari::INIT_BRANCH as BRANCH;
 
 const CHECKS_FILE: &str = ".paja/checks";
-
-/// Where a commit can have the standard's checks, `.leima/` first: a default branch with either
-/// is set up for Paja, though `paja init` writes `.paja/`.
-fn checks_paths() -> [String; 2] {
-    leima::kaava::Folder::ALL.map(|folder| leima::kaava::File::Checks.path_in(folder))
-}
-
 const COMMANDS_FILE: &str = ".paja/commands";
 const MODELS_FILE: &str = ".paja/models";
 const HIGH_RISK_FILE: &str = ".paja/high-risk";
-const STRUCTURE_FILE: &str = ".paja/structure";
 const CI_FILE: &str = ".paja/ci";
 const WORKFLOW_FILE: &str = ".github/workflows/paja.yml";
 
@@ -114,11 +108,11 @@ pub struct Options {
 
 /// The text of `.paja/structure` for `stacks`, each judged by its shape where it lives.
 fn structure_file(stacks: &[Stack]) -> String {
-    let shaped: Vec<(&str, &leima::stacks::Shape)> = stacks
+    let shaped: Vec<(&str, &shape::Shape)> = stacks
         .iter()
-        .filter_map(|s| Some((s.dir.as_str(), leima::stacks::shape_of(&s.file)?)))
+        .filter_map(|s| Some((s.dir.as_str(), table::shape_of(&s.file)?)))
         .collect();
-    leima::stacks::structure_file(&shaped)
+    shape::structure_file(&shaped)
 }
 
 fn detected(stacks: &[Stack]) -> Detected {
@@ -277,15 +271,13 @@ pub fn run(home: &Home, repo: &Path, options: Options) -> Result<Report> {
     if !options.force {
         let mut revs = vec![base.clone()];
         revs.push(branch.clone());
-        let found = revs.iter().find_map(|rev| {
-            checks_paths()
-                .into_iter()
-                .find(|path| git_succeeds(&top, &["cat-file", "-e", &format!("{rev}:{path}")]))
-        });
-        if let Some(path) = found {
+        if revs
+            .iter()
+            .any(|rev| git_succeeds(&top, &["cat-file", "-e", &format!("{rev}:{CHECKS_FILE}")]))
+        {
             bail!(
-                "{path} is already on {branch} in {}, so Paja is set up; edit the files beside it \
-                 there, or run `paja init --force` to add what is missing there (such as \
+                "{CHECKS_FILE} is already on {branch} in {}, so Paja is set up; edit the files in \
+                 `.paja/` there, or run `paja init --force` to add what is missing there (such as \
                  {STRUCTURE_FILE}) and take the rules an older `paja init` wrote out of CLAUDE.md, \
                  on the branch {BRANCH}",
                 top.display()
@@ -447,8 +439,7 @@ fn find_stacks(
     d.dropped = accepted.dropped;
     d.fallback = why.map(|why| {
         format!(
-            "{why}; the built-in table of known files (Rust, Node, Python, Go, .NET) was used \
-             instead"
+            "{why}; the built-in table of known files (Rust, Node, Python, Go) was used instead"
         )
     });
     Ok((stacks, d))
@@ -485,18 +476,6 @@ mod tests {
             ]
         );
         assert!(models.skipped.is_empty(), "{:?}", models.skipped);
-    }
-
-    /// The release (`release.yml`) is tagged and named by this crate's version, and the
-    /// workflow `leima init` writes downloads the release of Leima's: the two must be one.
-    #[test]
-    fn leimas_version_is_the_release_the_workflow_it_writes_installs() {
-        assert_eq!(
-            leima::init::VERSION,
-            env!("CARGO_PKG_VERSION"),
-            "crates/leima/Cargo.toml and crates/paja/Cargo.toml must have one version, since \
-             the release is tagged by paja's and `leima init`'s workflow installs leima's"
-        );
     }
 
     #[test]

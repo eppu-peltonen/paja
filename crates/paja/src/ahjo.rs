@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -388,9 +389,6 @@ pub(crate) fn remove_unless(
 /// Branch code changed git's configuration in `repo`; Paja runs no git or gh there until a
 /// person has checked it and recorded [`EV_TAMPER_CHECKED`].
 pub use crate::run::{EV_TAMPERED, EV_TAMPER_CHECKED};
-pub use untampered::Untampered;
-
-mod untampered;
 
 /// The error Paja raises when git's configuration changed under it, or when a command is
 /// asked to run git or gh in a repository locked by [`EV_TAMPERED`]. Nothing may run git in
@@ -425,6 +423,26 @@ pub fn repo_key(path: &Path) -> Result<String> {
         .unwrap_or_else(|_| PathBuf::from(&common))
         .display()
         .to_string())
+}
+
+/// Proof that the tamper lock allowed git and gh in a repository. Only [`untampered`] makes
+/// one, and Ahjo's and Jono's git and gh helpers take it, so a new command can't run them
+/// there without the check.
+pub struct Untampered {
+    key: String,
+    path: PathBuf,
+}
+
+impl Untampered {
+    /// The repository's key (see [`repo_key`]).
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The path the check was made for, where gh runs.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 /// Refuse with [`Tampered`] when the repository at `path` is locked: the log's last tamper
@@ -631,18 +649,365 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Git as Paja runs it, and a file as it is at one commit, are Leima's: the standard is read
-/// with the same git.
-pub(crate) use leima::git::{command as git_command, ref_commit, show_at};
+/// Git as Paja runs it, with the owner's credentials. Code run in a worktree could plant hooks
+/// or a file-system monitor for it to run, so those are always off.
+pub(crate) fn git_command() -> Command {
+    let mut cmd = crate::platform::command("git");
+    // Ctrl-C on `paja run` stops it between steps; git must not die mid-command meanwhile.
+    // Outside the terminal's process group git can't prompt (it would stop, waiting on the
+    // terminal), so it fails instead of asking.
+    crate::platform::own_process_group(&mut cmd);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    // Paja never feeds git its own stdin (a call that has input pipes it). On Windows a git
+    // that inherits a pipe another thread is reading (`paja mcp`'s requests, the stop lines of
+    // a `paja run` started by Paja Desk or a pool) waits at start for that read to end, which
+    // may be never.
+    cmd.stdin(std::process::Stdio::null());
+    // `/dev/null` works on Windows too: Git for Windows maps it to `NUL`.
+    // Replacement refs would let code in a worktree change the history Paja judges.
+    cmd.env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null");
+    cmd.args([
+        // The graft file above is turned off on purpose: no hint about it in error messages.
+        "-c",
+        "advice.graftFileDeprecated=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        // Paths come back as plain text, so non-ASCII names still match high-risk entries.
+        "-c",
+        "core.quotePath=false",
+    ]);
+    cmd
+}
+
+/// A file as it is at `rev` in `repo`, or None if `rev` doesn't have it. Any other git failure
+/// is an error: a settings or check file that can't be read must never count as an empty one.
+/// `rev` is resolved to one commit first, so a branch that moves meanwhile can't mix two
+/// trees. Whether that commit has the file is asked of `git ls-tree` (an empty listing), never
+/// read from git's message text, which a translated or changed git words differently; the
+/// content is then read from the very blob the listing names.
+pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
+    let spec = format!("{rev}:{path}");
+    // Refused here rather than with `--end-of-options`, which an older git (before 2.30)
+    // doesn't know, and a `:`, which would name a path inside the tree and not a commit: every
+    // caller passes a ref name or a commit id.
+    if rev.starts_with('-') || rev.contains(':') {
+        bail!("reading {spec}: {rev:?} is not a revision; pass a branch name or a commit id");
+    }
+    // A full commit id names the same commit forever, so it is resolved once per process: a
+    // run reads main's `.paja` files at the same commit before every step. Kept only when git
+    // resolved it to itself: a tag's id, or a ref whose name merely looks like an id (a 64-hex
+    // name in a SHA-1 repository, a 40-hex one in a SHA-256 repository), is asked every time.
+    static RESOLVED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
+        std::sync::Mutex::new(None);
+    let resolved_ids = || {
+        RESOLVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let full_id =
+        matches!(rev.len(), 40 | 64) && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let known = full_id
+        .then(|| {
+            resolved_ids()
+                .as_ref()
+                .and_then(|ids| ids.get(rev).cloned())
+        })
+        .flatten();
+    let commit = match known {
+        Some(commit) => commit,
+        None => {
+            let commit = format!("{rev}^{{commit}}");
+            let resolved = run_git(repo, &["rev-parse", "--verify", &commit])?;
+            if !resolved.status.success() {
+                return Err(git_failed(
+                    &spec,
+                    repo,
+                    &format!("git rev-parse {commit}"),
+                    &resolved,
+                ));
+            }
+            let commit = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
+            if full_id && commit == rev {
+                let mut ids = resolved_ids();
+                let ids = ids.get_or_insert_with(Default::default);
+                if ids.len() >= 512 {
+                    ids.clear();
+                }
+                ids.insert(rev.to_string(), commit.clone());
+            }
+            commit
+        }
+    };
+    if path.contains('\0') || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        bail!("reading {spec}: name a file from the top of the tree, such as .paja/checks");
+    }
+    // A commit id names the same tree forever (replace refs and grafts are off for this git),
+    // so each file at one is asked of git once per process: a run reads the same few `.paja`
+    // files from main again before every step, three or four gits each.
+    type Seen = std::collections::HashMap<(String, String), Option<String>>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let seen = || {
+        SEEN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let key = (commit.clone(), path.to_string());
+    if let Some(file) = seen().as_ref().and_then(|seen| seen.get(&key)) {
+        return Ok(file.clone());
+    }
+    let file = file_at(repo, &commit, path, &spec)?;
+    let mut kept = seen();
+    let kept = kept.get_or_insert_with(Seen::new);
+    // A long-running process (`run --every`, `mcp`, Paja Desk) reads every new main: only the
+    // latest few hundred files are worth keeping.
+    if kept.len() >= 512 {
+        kept.clear();
+    }
+    kept.insert(key, file.clone());
+    Ok(file)
+}
+
+/// [`show_at`] once `rev` is resolved to `commit`, a commit id.
+fn file_at(repo: &Path, commit: &str, path: &str, spec: &str) -> Result<Option<String>> {
+    let mut path = path.to_string();
+    // A symbolic link inside the tree (a CLAUDE.md that links to AGENTS.md, say) is followed
+    // to the file it names in the same commit, five links deep at most. A link in the middle
+    // of the path (a `.paja` that is itself a link) is an error: git lists nothing under it,
+    // and the file must not read as missing when a checkout would have it.
+    for links in 0..=5 {
+        let entry = blob_at(repo, commit, &path, spec)?;
+        if matches!(entry, Entry::Missing) {
+            if let Some(folder) = not_a_folder(repo, commit, &path, spec)? {
+                bail!(
+                    "reading {spec}: {folder}, on the way to {path}, is a symbolic link or a file, \
+                     not a folder; commit the folder itself in its place"
+                );
+            }
+        }
+        match entry {
+            Entry::Missing if links == 0 => return Ok(None),
+            // A link to nothing is never an empty settings file.
+            Entry::Missing => bail!(
+                "reading {spec}: it is a symbolic link to {path}, which that commit doesn't have; \
+                 commit the file itself in its place"
+            ),
+            Entry::File(bytes) => {
+                return String::from_utf8(bytes).map(Some).map_err(|_| {
+                    anyhow::anyhow!("reading {spec}: it is not UTF-8 text; save it as UTF-8")
+                })
+            }
+            Entry::Link(target) => path = link_target(&path, &target, spec)?,
+        }
+    }
+    bail!("reading {spec}: it is a symbolic link more than five links deep; commit the file itself in its place")
+}
+
+/// The first leading part of `path` (`a` of `a/b/c`, then `a/b`) that the commit has as
+/// something other than a folder, if any.
+fn not_a_folder(repo: &Path, commit: &str, path: &str, spec: &str) -> Result<Option<String>> {
+    let parts: Vec<&str> = path.split('/').collect();
+    for end in 1..parts.len() {
+        let prefix = parts[..end].join("/");
+        let listed = run_git(
+            repo,
+            &[
+                "--literal-pathspecs",
+                "ls-tree",
+                "--full-tree",
+                "-z",
+                commit,
+                "--",
+                &prefix,
+            ],
+        )?;
+        if !listed.status.success() {
+            return Err(git_failed(spec, repo, "git ls-tree", &listed));
+        }
+        let entry = String::from_utf8_lossy(&listed.stdout);
+        match entry.split(' ').nth(1) {
+            // Not there: nothing below it is either.
+            None => return Ok(None),
+            Some("tree") => {}
+            Some(_) => return Ok(Some(prefix)),
+        }
+    }
+    Ok(None)
+}
+
+/// What one path at a commit is.
+enum Entry {
+    Missing,
+    File(Vec<u8>),
+    /// A symbolic link, with the path it points to.
+    Link(String),
+}
+
+/// `path` at `commit` (a commit id), from the top of the tree and with the path taken
+/// literally, as `rev:path` names it.
+fn blob_at(repo: &Path, commit: &str, path: &str, spec: &str) -> Result<Entry> {
+    let listed = run_git(
+        repo,
+        &[
+            "--literal-pathspecs",
+            "ls-tree",
+            "--full-tree",
+            "-z",
+            commit,
+            "--",
+            path,
+        ],
+    )?;
+    if !listed.status.success() {
+        return Err(git_failed(spec, repo, "git ls-tree", &listed));
+    }
+    let entries: Vec<&[u8]> = listed
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|e| !e.is_empty())
+        .collect();
+    // `<mode> <type> <object>\t<path>`: exactly the one entry asked for.
+    let entry = match entries.as_slice() {
+        [] => return Ok(Entry::Missing),
+        [one] => String::from_utf8_lossy(one).into_owned(),
+        _ => bail!("reading {spec}: {path} names a folder, not a file; name one file in it"),
+    };
+    let (head, listed_path) = entry
+        .split_once('\t')
+        .with_context(|| format!("reading {spec}: git ls-tree printed {entry:?}"))?;
+    if listed_path != path {
+        bail!(
+            "reading {spec}: git lists it as {listed_path:?}; name the file from the top of the \
+             tree, with no `.` or `..` parts and no trailing `/`"
+        );
+    }
+    let fields: Vec<&str> = head.split(' ').collect();
+    let [mode, kind, object] = fields.as_slice() else {
+        bail!("reading {spec}: git ls-tree printed {entry:?}");
+    };
+    match *kind {
+        "blob" => {}
+        "tree" => bail!("reading {spec}: {path} is a folder, not a file; name one file in it"),
+        "commit" => bail!(
+            "reading {spec}: {path} is a submodule, not a file; commit the file itself in its place"
+        ),
+        other => bail!("reading {spec}: {path} is a {other}, not a file"),
+    }
+    let output = run_git(repo, &["cat-file", "blob", object])?;
+    if !output.status.success() {
+        return Err(git_failed(
+            spec,
+            repo,
+            &format!("git cat-file blob {object}"),
+            &output,
+        ));
+    }
+    if *mode == "120000" {
+        let target = String::from_utf8(output.stdout).map_err(|_| {
+            anyhow::anyhow!("reading {spec}: {path} is a symbolic link to a name that isn't UTF-8")
+        })?;
+        return Ok(Entry::Link(target));
+    }
+    Ok(Entry::File(output.stdout))
+}
+
+/// The path, from the top of the tree, that a symbolic link at `link` pointing to `target`
+/// names: relative to the link's folder, never outside the tree, and written plainly. A target
+/// a checkout could read differently from this text (a `\\`, an empty, `.` or trailing `/`
+/// part, a `..` after a name) is refused, not guessed at.
+fn link_target(link: &str, target: &str, spec: &str) -> Result<String> {
+    let refuse = |why: &str| {
+        anyhow::anyhow!(
+            "reading {spec}: {link} is a symbolic link to {target:?}, {why}; commit the file \
+             itself in its place"
+        )
+    };
+    if target.starts_with('/') || target.as_bytes().get(1) == Some(&b':') {
+        return Err(refuse("outside the repository"));
+    }
+    if target.contains(['\\', '\0']) {
+        return Err(refuse("which names a file differently on Windows and Unix"));
+    }
+    let mut parts: Vec<&str> = link.split('/').collect();
+    parts.pop();
+    let mut named = false;
+    for part in target.split('/') {
+        match part {
+            "" | "." => return Err(refuse("which isn't a plain path to a file")),
+            ".." if named => return Err(refuse("which isn't a plain path to a file")),
+            ".." => {
+                parts
+                    .pop()
+                    .ok_or_else(|| refuse("outside the repository"))?;
+            }
+            name => {
+                named = true;
+                parts.push(name);
+            }
+        }
+    }
+    if !named {
+        return Err(refuse("a folder, not a file"));
+    }
+    Ok(parts.join("/"))
+}
+
+/// Run git in `repo`.
+fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
+    git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .context("running git (is it installed?)")
+}
+
+/// The error for a git command that failed while reading `spec`.
+fn git_failed(spec: &str, repo: &Path, what: &str, output: &std::process::Output) -> anyhow::Error {
+    anyhow::anyhow!(
+        "reading {spec}: {what} failed in {}: {}; check that the revision exists there (`git \
+         fetch`) and that the repository isn't damaged (`git fsck`)",
+        repo.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )
+}
+
+/// The commit the ref named exactly `full` (`refs/remotes/origin/main`, say) points at, or None
+/// when there is no such ref. Exactly: `git rev-parse` would fall back to a tag or branch named
+/// `refs/remotes/origin/main` (`refs/tags/refs/remotes/origin/main`) when the ref is missing.
+pub(crate) fn ref_commit(repo: &Path, full: &str) -> Result<Option<String>> {
+    let found = run_git(repo, &["show-ref", "--verify", "--hash", full])?;
+    if !found.status.success() {
+        return Ok(None);
+    }
+    let object = String::from_utf8_lossy(&found.stdout).trim().to_string();
+    let commit = run_git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{object}^{{commit}}"),
+        ],
+    )?;
+    Ok(commit
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&commit.stdout).trim().to_string()))
+}
+
+/// The refs that name the default branch, in the order Paja tries them, each with the short name
+/// messages use.
+pub(crate) const DEFAULT_REFS: [(&str, &str); 3] = [
+    ("refs/remotes/origin/HEAD", "origin/HEAD"),
+    ("refs/remotes/origin/main", "origin/main"),
+    ("refs/heads/main", "main"),
+];
 
 /// The prefix of the branches Paja itself creates and pushes (`paja/<name>`), the change under
 /// review among them.
 const BRANCH_PREFIX: &str = "paja/";
-/// Paja's own branches, which never name the default branch.
-const OWN: leima::git::Own = leima::git::Own {
-    prefix: BRANCH_PREFIX,
-    whose: "Paja's",
-};
 
 /// The default branch of the checkout `ok` proved safe, as its commit and the short name
 /// messages use, or None when no ref names it. Never the branch checked out, which may be the
@@ -668,14 +1033,59 @@ pub(crate) fn default_branch(ok: &Untampered) -> Result<Option<(String, String)>
             ),
         };
     }
-    leima::git::default_branch(ok.path(), Some(OWN))
+    trusted_origin_head(ok)?;
+    // Full ref names: a short one such as `origin/main` would let a tag or branch of that name
+    // (`refs/tags/origin/main`) stand in for the default branch.
+    for (full, rev) in DEFAULT_REFS {
+        if let Some(commit) = ref_commit(ok.path(), full)? {
+            return Ok(Some((commit, rev.to_string())));
+        }
+    }
+    Ok(None)
 }
 
-/// Errors when `origin/HEAD` exists but can't be trusted to name the default branch (see
-/// [`leima::git::trusted_origin_head`]), Paja's own branches (`paja/...`) among those it
-/// never names.
+/// Errors when `origin/HEAD` exists but can't be trusted to name the default branch: when it
+/// isn't a symbolic ref (one written with `git update-ref`), or points outside
+/// `refs/remotes/origin/` or at one of Paja's own branches.
 pub(crate) fn trusted_origin_head(ok: &Untampered) -> Result<()> {
-    leima::git::trusted_origin_head(ok.path(), Some(OWN))
+    let git = |args: &[&str]| {
+        git_command()
+            .arg("-C")
+            .arg(ok.path())
+            .args(args)
+            .output()
+            .context("running git (is it installed?)")
+    };
+    let fix = "fix it with `git remote set-head origin -a`";
+    let head = git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
+    if !head.status.success() {
+        // Not symbolic: refused if it exists at all.
+        let exists = git(&["show-ref", "--verify", "-q", "refs/remotes/origin/HEAD"])?;
+        if exists.status.success() {
+            bail!(
+                "origin/HEAD in {} is not a symbolic ref, so it is not trusted as the default \
+                 branch; {fix}",
+                ok.path().display()
+            );
+        }
+        return Ok(());
+    }
+    let target = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    let Some(branch) = target.strip_prefix("refs/remotes/origin/") else {
+        bail!(
+            "origin/HEAD in {} points at {target}, outside refs/remotes/origin/, so it is not \
+             trusted as the default branch; {fix}",
+            ok.path().display()
+        );
+    };
+    if branch.starts_with(BRANCH_PREFIX) {
+        bail!(
+            "origin/HEAD in {} points at {target}, one of Paja's own branches, so it is not \
+             trusted as the default branch; {fix}",
+            ok.path().display()
+        );
+    }
+    Ok(())
 }
 
 /// A file as it is on the default branch (see [`default_branch`]) of the checkout `ok` proved

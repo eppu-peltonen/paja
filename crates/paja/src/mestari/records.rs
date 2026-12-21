@@ -801,8 +801,15 @@ pub(super) fn publish_step(home: &Home, repo: &Path, worktree: &Path, step: &Ste
             "Transcript of #{}, round {}: {}\n\n{path}",
             step.item.number, step.round, step.role
         );
-        publish(repo, &home.tmp(), &path, &text, &message, &mut || {})
-            .map_err(|err| format!("pushing {RECORDS_BRANCH} to origin failed: {err:#}"))
+        publish(
+            repo,
+            &home.root().join("tmp"),
+            &path,
+            &text,
+            &message,
+            &mut || {},
+        )
+        .map_err(|err| format!("pushing {RECORDS_BRANCH} to origin failed: {err:#}"))
     })();
     let who = match step.reviewer {
         Some(n) => format!("reviewer {n} ({})", step.role),

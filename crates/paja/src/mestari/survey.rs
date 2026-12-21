@@ -27,7 +27,7 @@ use super::huolto::{prompt, ROLE};
 use super::vcs::fetch_tip;
 use super::{is_tampered, models_on, repo_settings};
 use crate::ahjo;
-use crate::forge::Forge;
+use crate::forge::{Forge, GhForge};
 use crate::home::Home;
 use crate::jono::{self, Labels};
 
@@ -147,11 +147,11 @@ fn measure_allowed(axis: &Axis, allowed: &[String], branch: &str) -> Result<()> 
     if let Measure::Command(command) = &axis.measure {
         if !allowed.contains(&command[0]) {
             bail!(
-                "axis `{}` measures with `{}`, which the standard's commands file on {branch} \
-                 (`commands` in .leima/ or .paja/) doesn't allow; add it there, or change the \
-                 axis's `measure` line in {HUOLTO_FILE}",
+                "axis `{}` measures with `{}`, which {} on {branch} doesn't allow; add it \
+                 there, or change the axis's `measure` line in {HUOLTO_FILE}",
                 axis.slug,
                 command[0],
+                crate::hook::COMMANDS_FILE
             );
         }
     }
@@ -170,7 +170,7 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
     })?;
     let axis = axis_named(repo, &base, branch, slug)?;
     let ok = ahjo::untampered(home, repo)?;
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let open = issues::open(&forge)
         .context("listing the open `Huolto:` and `Survey:` issues; check `gh auth status`")?;
     let work_label = Labels::of_default_branch(&ok)?.work;
@@ -309,7 +309,7 @@ mod tests {
             .to_string();
         for part in [
             "`count`",
-            "commands file",
+            crate::hook::COMMANDS_FILE,
             "add it there",
             "change the axis's `measure` line",
         ] {

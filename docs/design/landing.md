@@ -8,7 +8,7 @@ escalations; agents review and land code.
 | Tier | What puts a change here | Gate before landing |
 | --- | --- | --- |
 | Standard | Everything not listed below | Green CI, Vasara's checks, and one independent reviewer agent that did not write the change |
-| High risk | Sandbox and secrets handling, the deny-list hook, landing and revert logic, Vasara's rules, the harness evals, the event log's format; in target projects also auth, money, data migrations, public APIs and security | Green CI, Vasara's checks, two independent reviewer agents who must agree, and the full eval suite; and, since the factory's reviewers are all Claude Code sessions, one maker's, the owner's approval (`leima land`'s rule) |
+| High risk | Sandbox and secrets handling, the deny-list hook, landing and revert logic, Vasara's rules, the harness evals, the event log's format; in target projects also auth, money, data migrations, public APIs and security | Green CI, Vasara's checks, two independent reviewer agents who must agree, and the full eval suite |
 
 Automation sets the tier from the files and areas a change touches. A tier earns more autonomy only while its revert
 rate stays low. Every landed change is re-verified on `main` and reverted automatically if it turns `main` red.
@@ -17,104 +17,32 @@ rate stays low. Every landed change is re-verified on `main` and reverted automa
 
 A builder and two reviewers are the same kind of agent reading the same issue, and a change that loosens what an
 agent may do loosens it for every later run. So the few files that set an agent's limits wait for one person's
-decision between review and the merge, and nothing else does. The standard's boundary list (`.leima/boundary`, or
-`.paja/boundary` when there is no `.leima/`) on the default branch lists them as path prefixes, in the format of the
-high-risk list; it is never read from the branch under review, so a change that empties it still waits. A missing or
-empty file names no path. Every entry must be high risk too: `paja run --check` reports one the high-risk list doesn't
-cover as failed, and in Paja's own repository a test fails on an entry that names no file. Paja's list is the
-deny-list hook (`hook.rs` and `hook/`), the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
-`.leima/checks`, `.leima/commands`, `.leima/high-risk`, `.leima/boundary` and `.github/`; files that change often
-(`.leima/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
+decision between review and the merge, and nothing else does. `.paja/boundary` on the default branch lists them as
+path prefixes, in the format of `.paja/high-risk`; it is never read from the branch under review, so a change that
+empties it still waits. A missing or empty file names no path. Every entry must be high risk too: `paja run --check`
+reports one `.paja/high-risk` doesn't cover as failed, and in Paja's own repository a test fails on an entry that
+names no file. Paja's list is the deny-list hook (`hook.rs` and `hook/`), the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
+`.paja/checks`, `.paja/commands`, `.paja/high-risk`, `.paja/boundary` and `.github/`; files that change often
+(`.paja/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
 
-- **When.** Whether a change needs the person is Leima's gate's answer (`leima::land::decide`, asked in `decide.rs`
-  through `RunState::landing`): an approved change that lacks the owner's approval goes on as `Then::Hold` instead of
-  `Then::Land`. That is a change touching a boundary path, and also every high-risk change the factory builds, since
-  its two reviewers are Claude Code sessions, one maker's, and the gate takes the owner's approval as the second view.
-  It is pushed, its pull request opened, labelled `needs-owner` as `leima land` labels it, and CI waited for as for any
-  landing (a red CI goes back to the builder, and a late one is waited for again with the change still held), and then,
-  instead of the merge, the run escalates with reason `boundary`, or `high_risk` for a change that touches no boundary
-  path: `run.escalated` records `boundary` with the paths (none for a high-risk change), the pull request, the base the
-  checks passed on and the approval (the commit, the reviewers, the findings), and `paja run` reports the reason.
+- **When.** Whether a change needs the person is a function of the paths it touches (the list its risk tier is decided
+  from) and the list, in `decide.rs`: an approved change that touches a boundary path goes on as `Then::Hold` instead
+  of `Then::Land`. It is pushed, its pull request opened and CI waited for as for any landing (a red CI goes back to
+  the builder, and a late one is waited for again with the change still held), and then, instead of the merge, the run
+  escalates with reason `boundary`: `run.escalated` records
+  `boundary` with the paths, the pull request, the base the checks passed on and the approval (the commit, the
+  reviewers, the findings), and `paja run` reports `reason: "boundary"`.
 - **Only the person answers.** The arbiter is never asked; Posti tells the person as for any escalation, and `paja
   work discuss` stays read-only. The question names the files, the commit and the pull request, which the person reads
   on GitHub.
-- **Approve.** An answer whose first word is `approve` approves, and is kept as the owner's approval of that commit in
-  `leima/approvals/` (of its boundary change too, when it touches one), where `leima status` and `leima land` count it.
-  The next run lands that commit without building or reviewing it again, in the round it was held in, on the
-  condition an earlier approval always holds by: the item's
+- **Approve.** An answer whose first word is `approve` approves. The next run lands that commit without building or
+  reviewing it again, in the round it was held in, on the condition an earlier approval always holds by: the item's
   branch is still at that very commit, untouched. Paja's own merge of a moved default branch is checked again, as at
   any turn to land, and the approval moves to that merge once it passes. If the branch moved otherwise, the approval is
   void and the round loop starts over, which ends at the person again. The approval is used once: any round, escalation
   or landing of the item after it takes it back.
 - **Reject.** Any other answer is a rejection: the item is queued again and the builder gets the person's words, as
   with any answer.
-
-### When a review counts in Leima
-
-Mestari trusts a review because it started the reviewer itself, read-only. A review a harness runs (a session the
-person started, under `leima hook`) is trusted by another proof, the hook's notes of which session wrote what
-(`docs/safety.md`), and the rule is Leima's (`crates/leima/src/review.rs`):
-
-- **The verdict.** `leima review --approve` or `leima review --changes "<what must change>"` (`--commit`, default
-  `HEAD`) is run from inside the reviewing session. The hook can hand it nothing, so when it allows a call whose whole
-  command is one `leima review`, from the main session (no `agent_id`) and not chained with another command, it leaves
-  a ticket in `leima/tickets/` in the git directory (the session, the harness, the worktree the call ran in, the
-  command's words, the time) and notes `review` under the session (`crates/leima/src/ticket.rs`). `leima review` takes
-  the one unused ticket from its own worktree (resolved as the hook resolves it) that matches its own words and is
-  under a minute old; with none or more than one it refuses and says to run it again. A `leima review` that earned no
-  ticket, such as a subagent's call in the same worktree within the minute, can still take that worktree's ticket. The verdict is
-  kept in `leima/verdicts/<commit>/` with the commit, the session, the harness and its maker (Anthropic for Claude
-  Code, OpenAI for Codex), and is never rewritten. Mestari keeps its reviewers' verdicts there the same way
-  (`mestari/verdict.rs`), recorded by Mestari rather than through a ticket.
-- **When it counts.** A verdict counts for a commit when it is for that very commit (a new commit ends it; after a
-  fix the same session may review again), and its session has no write and no commit in the hook's notes for the
-  repository, and is the session of no commit on the branch since it left the default branch (a commit note holds the
-  commit it was made on). A session with no notes at all doesn't count, since nothing shows it ran under the hook; a
-  reviewer Mestari started is the exception, as its hook refused every write. A verdict that doesn't count is kept,
-  and `leima status` gives the reason. Each session's latest counting verdict is what the commit has; one that asks for
-  changes holds the change back.
-- **What a change needs** is one function of its changed paths and the standard on the default branch: one counting
-  approval at standard risk; on a high-risk path, two from two makers, or one and the owner's; on a boundary path,
-  that and the owner's boundary approval.
-- **The owner.** `leima approve` records the owner's approval of one commit and `leima approve --boundary` their
-  approval of a boundary change, in `leima/approvals/<commit>/`. The hook refuses both in every session, and the
-  command refuses itself when its input is not a terminal or `CLAUDECODE=1` says Claude Code started it.
-- **`leima status`** says what the head of the branch checked out has and still needs, with `--json`.
-
-What it proves is separation of sessions, not the quality of a review: that the session that gave the verdict wrote
-and committed nothing that the hook saw. It does not prove the reviewer read the change, and it can't see a harness
-that lets one session drive another, or a session the person forks from the builder's, which starts with a new id and
-empty notes (`docs/safety.md`). With one maker's harness only, a high-risk change needs the owner: that is what a
-second maker's reviewer or a person is for.
-
-### The gate: `leima land`
-
-`leima land` is the one way a change merges (`crates/leima/src/land.rs`). It acts on the pull request of the branch
-checked out, or `--pr <number>`, and merges only when the pull request's head commit has all of these:
-
-- the local branch, the branch on origin and the pull request's head are one commit;
-- the branch contains the default branch's tip (one that merges cleanly but lacks it is refused until the tip is merged
-  in and checked);
-- a full `leima check` stamp for that commit (`leima/passed/<commit>` in the git directory) names the standard's
-  commit the default branch has now; when it doesn't and the commit is checked out, `leima land` runs the check first;
-- the verdicts and approvals [what a change needs](#when-a-review-counts-in-leima) asks for, counted as `leima status`
-  counts them;
-- CI passed on the pull request, when the repository has a workflow.
-
-The decision is `land::decide`, a function of those facts as data; `land/here.rs` finds them (git, the stamp, the
-verdicts, the forge) and `land::merge` carries the decision out through the `Forge`: by squash where the repository
-allows it, else the method it allows, pinned to the commit judged, so a head that moved since is refused by the forge.
-When it won't merge, it changes nothing, exits 2 and lists what is missing, each with the command or the person that
-supplies it; a refusal that needs the owner's approval also puts `needs-owner` on the pull request.
-
-On a merge, and on a refusal that needs the owner, it keeps one comment on the pull request, found again by its marker
-and edited in place (`land/record.rs`): the commit, the standard's commit, the checks, each verdict with its session,
-maker and whether it counts, the owner's approvals, and how it merged or what it still needs. Its text is redacted as
-Paja's public comments are. A run Mestari lands keeps its own run record too.
-
-Mestari decides by the same function: its turn to land asks `leima::land::decide` on the facts it holds (the commit
-Vasara passed on, which it pushes; its reviewers' approvals, each Anthropic's; the person's approval), merges only on
-`Merge` and otherwise holds the change for the owner, as above. Its lock, events, waiting and retrying stay its own.
 
 ## Review rounds
 
@@ -128,8 +56,8 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   catch-up, at the turn to land, a merge the builder left unfinished, which it is still merging in, or CI that GitHub
   didn't run because of a conflict) adds a round to the limit, up to three in all, since the default branch moving on is
   no sign the review isn't converging; past three, a conflict uses up a round like any other. The count holds across a
-  resumed run and starts over when the item is answered, as the rounds do, and `paja work show` shows the raised
-  limit.
+  resumed run and starts over when the item is answered, as the rounds do, and `paja work show` and Paja Desk show the
+  raised limit.
 - **Every finding in the change is fixed in it.** A reviewer judges the change against its item. It answers `changes`
   for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule,
   missing tests for the new behaviour, or a design rule the change breaks) and lists every finding beside its
@@ -255,7 +183,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   is never repeated. This holds for the checks at the turn to land too; a red CI still goes back to the builder. A
   command that passes the second time isn't hidden: Mestari records a `run.problem` of the `checks` step naming the
   command, that it failed once and passed on the same commit, and the end of the first run's output, so it shows in
-  the run record, and `paja run --check` warns when the same command keeps coming back (problems count as
+  the run record and in Desk, and `paja run --check` warns when the same command keeps coming back (problems count as
   the same by their first line). The round's reviewers are told the same and asked to block the change if it adds or
   touches what failed, or could have caused the failure; otherwise they judge it as usual. The repeat is kept in the
   `run.checked` event too (`repeated`: the command and the end of its first output; absent when nothing was
@@ -346,7 +274,7 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   a bundle issue), a builder question, one more round after a failure that can be retried, how to fix a failing test
   or check, or whether a test, a check or CI configuration should change. Mestari records the
   text as the item's answer, marked `by: arbiter`, queues the item again and comments once on the issue with what was
-  decided and why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` says
+  decided and why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` and Paja Desk say
   `answered by arbiter`, and `paja work answer N "..."` overrides the answer until the item runs again; the later answer
   comes last in the agents' prompts.
 - **`RulingVerdict::Escalate`** goes to the person as before, but the arbiter's question replaces the raw one: what is
@@ -355,7 +283,8 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   did and why it couldn't settle it), `decision` (what is undecided and why it is the person's) and `options`, each an
   answer the person can send as it is, with `recommended` (counted from 0 in the brief) and `why`. The brief rides on
   the escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
-  status changes.
+  status changes; Paja Desk shows the four parts with the options as choices, the recommended one marked; a chosen
+  option fills the answer, which Send answer and requeue sends, and the raw question is one click away.
 - **A second arbiter, not the person, for tests and checks.** An answer that may change a test or a check is a
   technical call, so agents make it, with a second look as a high-risk change gets a second reviewer: a second fresh
   read-only `arbiter` session reads the escalation, the first answer, its reasons and why it gets a second look, and
@@ -364,10 +293,9 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   the issue asks, or where it is wrong; never to let a change pass that breaks what the issue or the existing behaviour
   needs. Mestari asks for the second look, in code, when any of these holds; each errs toward one more session, never
   toward the person:
-  - the change touches a file of the standard (`checks`, `quick`, `structure`, `protected`, `high-risk`, `boundary`
-    or `commands`, in `.leima/` or `.paja/`), `.paja/models`, the deny-list hook or anything under
-    `.github/workflows/` (except lines only added to the high-risk list: its lines are path prefixes, so an added one
-    only makes more of the code need two reviewers);
+  - the change touches `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`,
+    `.paja/commands`, `.paja/protected`, the deny-list hook or anything under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so
+    an added one only makes more of the code need two reviewers);
   - the arbiter didn't give its own `weakens_a_check` flag as `false`;
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial. The question and the summaries are
@@ -377,7 +305,7 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   - a guard file or rule named in the question itself (Paja's framing, or the builder's or a reviewer's escalation
     question) or in the answer, but not in the reviewers' summaries or in what a question quotes;
   - in the answer alone, markers of a changed test or a skipped check (`#[ignore`, `--skip`, `.skip(`, an expected
-    value, a snapshot, the CI config), any test file or test code, and a command of the standard's checks with arguments in an
+    value, a snapshot, the CI config), any test file or test code, and a `.paja/checks` command with arguments in an
     answer that also has a word for not running something.
 
   Who may land a change to the files that set what an agent may do is not the arbiters' question: that is the safety
@@ -415,12 +343,12 @@ was asked. The prompts say
 that the repository's own rules on tests hold over theirs: where CLAUDE.md keeps a failing test out of the change that
 fixes it, the answer fixes the code, not the test.
 
-The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`
-or the MCP tool `work_discuss`. Each message is one fresh read-only session on the arbiter's model and tools, in a
-checkout of the default branch of its own that is removed after; it sees the issue,
+The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the
+MCP tool `work_discuss`, or the talk box in Paja Desk's needs-you view. Each message is one fresh read-only session on
+the arbiter's model and tools, in a checkout of the default branch of its own that is removed after; it sees the issue,
 the answers so far, the brief, the item's latest five rounds, the change on the item's kept branch and the talk so far.
 Mestari replies in plain words, and when the person says what Paja should do it also writes that as the `answer` to the
-question. It never sends it: the person confirms it with `paja work answer`. Each
+question. It never sends it: the person confirms it with `paja work answer`, or Desk's "Use this answer" button. Each
 exchange is recorded as `work.discussed` (`said`, `reply`, `answer`, `model` and the step under `steps`, which `paja
 usage` counts with the arbiter's role) and is the item's `talk` until its next status change, so an answer ends it. Only
 one reply about an item runs at a time, and one that returns after the item was answered or escalated again is not kept.

@@ -83,15 +83,6 @@ impl Vcs for GitVcs<'_> {
                 .is_empty())
     }
 
-    fn approve_as_owner(&self, commit: &str, boundary: bool) -> Result<()> {
-        let at = crate::events::now_ms() / 1000;
-        leima::review::approve(self.repo, commit, false, at)?;
-        if boundary {
-            leima::review::approve(self.repo, commit, true, at)?;
-        }
-        Ok(())
-    }
-
     fn changed(&self) -> Result<Vec<String>> {
         // Each untracked file by name, not its folder; `git` trims the output, so every line is.
         let out = self.git(&["status", "--porcelain", "--untracked-files=all"])?;

@@ -11,11 +11,12 @@ use super::files::{checks_file, commands_file, high_risk_file, protected_file, q
 use super::{
     create_labels, find_stacks, git, shape, structure_file, table, workflow_file, Detected,
     Options, Report, Source, BRANCH, CHECKS_FILE, CI_FILE, COMMANDS_FILE, HIGH_RISK_FILE, MODELS,
-    MODELS_FILE, STRUCTURE_FILE, WORKFLOW_FILE,
+    MODELS_FILE, WORKFLOW_FILE,
 };
 use crate::ahjo;
 use crate::home::Home;
 use crate::jono::{Labels, LABELS_FILE};
+use crate::structure::STRUCTURE_FILE;
 
 /// What the pull request body shows for review: what the agent found, each item with the file
 /// that backs it, and what was dropped.
@@ -76,7 +77,7 @@ pub(super) fn open_pull_request(
     ok: &ahjo::Untampered,
     base: Option<&str>,
 ) -> Result<Option<String>> {
-    ok.forge(home).open_pull_request_from(BRANCH, base)
+    crate::forge::GhForge::new(home, ok).open_pull_request_from(BRANCH, base)
 }
 
 #[expect(clippy::too_many_lines, reason = "split: files, labels, push, PR")]
@@ -95,9 +96,6 @@ pub(super) fn prepare_and_open(
     };
     let (stacks, d) = find_stacks(home, top, work, base, branch, options)?;
 
-    // `paja init` writes the standard in `.paja/`, where every reader looks when there is no
-    // `.leima/`.
-    let quick = leima::kaava::File::Quick.path_in(leima::kaava::Folder::Paja);
     let mut files: Vec<(&str, String)> = vec![
         (CHECKS_FILE, checks_file(&d)),
         (COMMANDS_FILE, commands_file(&d)),
@@ -107,7 +105,7 @@ pub(super) fn prepare_and_open(
         (STRUCTURE_FILE, structure_file(&stacks)),
     ];
     if let Some(text) = quick_file(&d) {
-        files.push((&quick, text));
+        files.push((crate::mestari::QUICK_FILE, text));
     }
     let existing_claude = std::fs::read_to_string(work.join(CLAUDE_FILE)).ok();
     // Named after the person's checkout, not the temporary worktree.
@@ -147,7 +145,7 @@ pub(super) fn prepare_and_open(
     }
 
     // The label first: a failure here (no permission) stops before anything is pushed.
-    let labels_created = create_labels(&ok.forge(home), None, &labels)?;
+    let labels_created = create_labels(&crate::forge::GhForge::new(home, ok), None, &labels)?;
 
     git(work, &["add", "-A"])?;
     if git(work, &["status", "--porcelain"])?.is_empty() {
@@ -184,9 +182,9 @@ pub(super) fn prepare_and_open(
              {BRANCH} has an open pull request whose branch moved on"
         ))
     })?;
-    let limits: Vec<&(&str, &str)> = stacks
+    let shapes: Vec<&shape::Shape> = stacks
         .iter()
-        .flat_map(|s| table::limits_of(&s.file))
+        .filter_map(|s| table::shape_of(&s.file))
         .collect();
     let written: Vec<String> = files.iter().map(|(p, _)| format!("`{p}`")).collect();
     let body = format!(
@@ -199,11 +197,11 @@ pub(super) fn prepare_and_open(
             d.stacks.join(", ")
         },
         review_section(&d),
-        shape::summary(debt, &limits),
+        shape::summary(debt, &shapes),
         labels.work
     );
-    let created = crate::gh::run_within(
-        ok.path(),
+    let created = crate::forge::gh(
+        ok,
         &[
             "pr",
             "create",
@@ -216,7 +214,6 @@ pub(super) fn prepare_and_open(
             "--body",
             &body,
         ],
-        None,
     );
     let out = match created {
         Ok(out) => out,

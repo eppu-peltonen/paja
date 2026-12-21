@@ -28,9 +28,9 @@ flowchart TB
     class approve,posti human
 ```
 
-The spec step runs before the issue is filed: the person says in a few words what they want (`paja work draft`), a
-read-only agent on the `spec` role reads the default branch and drafts the spec issue, and the person edits it and
-files it, which approves it. An issue filed without a draft is built from its text as written, so a
+The spec step runs before the issue is filed: the person says in a few words what they want (Paja Desk's New work, or
+`paja work draft`), a read-only agent on the `spec` role reads the default branch and drafts the spec issue, and the
+person edits it and files it, which approves it. An issue filed without a draft is built from its text as written, so a
 thin issue gets a thin spec.
 
 An outside idea takes the same step: `paja work draft --from <n>` reads open issue n (title and body only, never its
@@ -69,7 +69,7 @@ Any open issue outside the queue (no work label) that a queued item depends on i
 dependents until the person closes it, and Paja says so. Each sync records it with the item's open dependencies
 (`work.waiting`'s `person`, each with its title and link; a pull request, or an issue GitHub can't show, is waited on
 without naming it to the person), and the item carries it as `waiting_on_person`. The backlog card says `waits on
-you: close #16 when it's done` beside the plain `waits on #12` for a queued one; the
+you: close #16 when it's done` beside the plain `waits on #12` for a queued one; Paja Desk's Needs you notice, the
 board's `waits_on_you`, `paja work list` and a run that finds nothing ready name each such issue once, with its
 title, link and the items it holds. A closed or queued dependency holds nothing for the person.
 
@@ -77,14 +77,13 @@ Agents run with nobody watching, so an agent whose surroundings are broken (a pr
 isn't installed, a check that fails before the change touches anything, a file the issue names that isn't there, a
 command the hook refuses that the task needs) says so: every agent, in an item's run or outside one (triage, a spec draft, Huolto, the interview, `init`), with a
 `PAJA-PROBLEM:` line in its final message or a list in its answer. The report doesn't stop the round or change its verdict; it is recorded as
-`run.problem`, shown under its step in the run record, and the first
+`run.problem`, shown under its step in the run record and in Paja Desk's feed and on the item's card, and the first
 one of a run reaches the person through Posti. Three or more hook refusals in one step are reported by Mestari itself.
 The same problem reported by two runs in a week makes `paja run --check` warn, so it is fixed once.
 
 ## Who runs the checks
 
-Vasara runs every command in the standard's checks (`.leima/checks` here, `.paja/checks` in a repository with no
-`.leima/`) on the default branch on the builder's commit, and nothing is reviewed or
+Vasara runs every command in `.paja/checks` on the default branch on the builder's commit, and nothing is reviewed or
 landed unless they all passed on that commit. The builder doesn't run the same suite again before it: its prompt lists
 the checks and says Vasara runs them after it finishes, and asks it to run the quick ones (format, lint, build) and the
 tests that cover what it changed before it commits, the whole suite only when it can't tell which tests cover the
@@ -96,7 +95,7 @@ instruction. Anyone working in the repository outside Mestari still runs every c
 
 ### The quick checks when a builder stops
 
-A request in a prompt can be forgotten; a hook always runs. `.leima/quick` (or `.paja/quick`), an optional file read from the default
+A request in a prompt can be forgotten; a hook always runs. `.paja/quick`, an optional file read from the default
 branch like the other harness files (never from the branch under review), lists the checks cheap enough to run every
 time a builder stops, one shell command per line (here `cargo fmt --all --check` and `cargo clippy --all-targets -- -D
 warnings`). When it is there, the settings Mestari gives a `build` or `fix` session on Claude Code gain a `Stop` hook,
@@ -110,7 +109,7 @@ When the session wants to stop, the hook passes at once when there is nothing to
 (committed, staged or a new file), or a last message (Claude Code's `last_assistant_message`, else the last assistant
 text in the transcript) that asks a question (`PAJA-QUESTION:`) or reports a problem (`PAJA-PROBLEM:`). Otherwise it
 judges the worktree as it stands, uncommitted edits too, by the structure rules read from the base, when the base has
-structure rules, and then runs each quick check where Vasara would run it for this backend (on the host with no
+`.paja/structure`, and then runs each quick check where Vasara would run it for this backend (on the host with no
 credentials, or under `bwrap`), each within 180 seconds and all within 300, well under Claude Code's own ten minutes. A failure exits 2 with the failure (the end of the
 command's output, or the structure check's findings) on stderr, which sends the session back to fix it, at the cost of
 turns from its own cap. The third failure in a session lets it stop, with one line saying so, and Vasara judges the
@@ -120,36 +119,7 @@ is recorded as a `run.problem` for the step. The step's usage in `run.round` rec
 unchanged.
 
 `paja init` writes `.paja/quick` with the checks that run a formatter or linter it recognises, and `paja run --check`
-warns about a quick check that isn't among the checks.
-
-### The same verdict without the factory: `leima check`
-
-Vasara's judgement is Leima's (`crates/leima/src/structure.rs` and `check.rs`), so a harness session, a person and CI get
-the answer Mestari gets with one command. `leima check`, run in a checkout, judges the commit checked out (`HEAD`) by the
-standard on the default branch (`origin/HEAD`, else `origin/main`, else `main`, as last fetched; `--base <ref>` names
-another, such as a pull request's base; with none it stops and says to `git fetch origin`). It runs the structure rules
-first, then each command in the standard's `checks` in order: a structure failure runs no command, the first command
-that fails stops the rest, and a failed command that left the checkout as it was runs once more, its second run
-deciding. A run that changes the tree or its commits (`git status --porcelain` not empty, or `HEAD` moved) fails, and
-`leima check` leaves the change for you to look at, where Mestari puts it back. It prints each check with its result and
-one final verdict (`--json` prints the same as one value) and exits 0 when all passed, 2 when one failed, with the last
-40 lines of what failed on stderr, and 1 on any other error. It refuses to run with uncommitted changes, since it judges
-the commit, and says so. Commands run directly in the checkout with a POSIX shell, with no sandbox and no time limit:
-in CI, in a harness's own sandbox or on the host, wherever it was started.
-
-A full check that passes leaves a stamp in the git directory the repository's worktrees share (`git rev-parse
---git-common-dir`), outside every worktree: `leima/passed/<commit>`, a JSON object with the `commit`, the default
-branch's commit whose standard judged it (`standard`), its name (`on`) and when it passed (`at`, seconds since the Unix
-epoch).
-
-`leima check --quick` judges the worktree as it stands, uncommitted edits included, by the structure rules and the quick
-checks only, and writes no stamp, so a session can run it when it wants to stop. `leima hook --stop` is that check as a
-Claude Code `Stop` hook in any harness: 2 sends the session back with what failed on stderr. Mestari's `paja hook --stop
-<file>` calls the same code, with each command run where Vasara runs it and the limits, the count and the
-nothing-to-check rule above kept by the hook. Where a command runs is always the caller's (`leima::check::Shell`).
-
-This repository's CI runs `leima check --base <the pull request's base>` as a job of its own, with `leima` built from the
-base, so a change can't alter the tool that judges it.
+warns about a line of `.paja/quick` that isn't in `.paja/checks`.
 
 ## The turn limit, as an agent sees it
 
@@ -176,17 +146,17 @@ declares what it wants checked as **axes** in `.paja/huolto` on the default bran
 review), one block per axis:
 
 ```
-axis design
-  paths crates/**
-  rules CLAUDE.md#Design rules
+axis desk
+  paths desk/ui/**
+  rules docs/design/desk.md
   measure findings
 ```
 
 `axis <slug>` (lowercase letters, digits and `-`, unique in the file) opens the block; `paths <glob>...` is what the
-axis covers, in the globs of the structure rules; `rules <path>[#<heading>]` is where its standard lives, with a heading
+axis covers, in the globs of `.paja/structure`; `rules <path>[#<heading>]` is where its standard lives, with a heading
 only the section under it (to the next heading of its level); `measure findings` counts the problems found, and
 `measure command <program> <args>...` also runs a command, through the sandbox in use with only the programs
-the standard's `commands` allows, whose stdout's last line is a number (`measured` in the output and the log). `#` comments and
+`.paja/commands` allows, whose stdout's last line is a number (`measured` in the output and the log). `#` comments and
 blank lines are allowed, and a line Paja can't read is an error naming the file, the line and what to write. Without
 the file one axis applies, `design`: the design-rules section of `CLAUDE.md` over the whole tree, counting findings.
 
@@ -199,7 +169,7 @@ A run of an axis has four steps:
    its standard, and lists every problem it finds, one entry per problem and place (`class`, `locus` such as a file and
    line or a function's name, `summary`, the rule it breaks): instances, not themes. Paja gives it the standard (Paja's
    own design rules, the floor every reviewer holds code to, when the default branch has no such file or section), the
-   structure report (every finding of the structure rules already there, and the twenty longest source files) and
+   structure report (every finding `.paja/structure` already has there, and the twenty longest source files) and
    churn (the files the last fifty landings changed most), both within the axis's paths. When the axis's paths are too
    big to cover honestly it returns one `too-big` entry instead of a partial list, and the run records and proposes
    nothing.
@@ -227,7 +197,7 @@ A run of an axis has four steps:
    measure most, looking first for what produces many problems. Each has a `kind` (`fix`: clean up the problems;
    `prevent`: change the guidance that keeps producing them; `automate`: add a check so no later run needs an agent to
    spot that kind again, looking first for a tool Paja already runs that can be tightened, then an existing tool it
-   doesn't run, then a new structure rule or test, naming the tool and rule, after which the axis's `rules`
+   doesn't run, then a new `.paja/structure` rule or test, naming the tool and rule, after which the axis's `rules`
    should point at it; `ask`: something only the person can decide), a title, why it is worth doing (in plain words for
    the person), a spec in the drafted-spec format and `problems`, the ids it answers. It is shown only the open
    problems no open `Huolto:` issue cites and no declined proposal did, and the titles of the open Huolto issues,
@@ -258,7 +228,7 @@ than ten landings, and its compare is told which problems that change should hav
 <slug>]` (the MCP tool `huolto_status`) replays these into each axis's open problems, regressed first, each with when it
 was found, the unanswered proposal citing it, its `introduced` commit and the `run` (`{number, pr, rounds}`) that landed
 it when known, and its last twenty measures, newest last, for every axis the default branch declares and any other with
-a record. The person closes a problem by
+a record; Paja Desk's Huolto page shows the same, with Run now and a problem's Close. The person closes a problem by
 hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as `huolto.closed`; a later run
 that finds it again reopens it with `huolto.seen`.
 

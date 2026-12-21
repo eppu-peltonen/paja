@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::claims::Writers;
 use super::rules::Authors;
 use super::{Issue, Labels, Priority, QueueRules, WorkItem, FETCH_LIMIT};
-use crate::forge::{Forge, OpenIssue};
+use crate::forge::{Forge, GhForge, OpenIssue};
 use crate::home::Home;
 
 /// Whether a labelled issue is work: from its author's login (None for a deleted account), the
@@ -164,7 +164,7 @@ pub fn still_work(home: &Home, checkout: &Path, item: &WorkItem) -> Result<Optio
         Priority::Work => &labels.work,
         Priority::FollowUp => &labels.follow_up,
     };
-    changed_from(&ok.forge(home), label, rules.authors, item)
+    changed_from(&GhForge::new(home, &ok), label, rules.authors, item)
 }
 
 #[cfg(test)]

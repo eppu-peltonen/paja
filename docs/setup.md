@@ -114,8 +114,8 @@ In a checkout of an existing repository, with `gh` signed in and the default bra
 paja init          # --ci also writes a GitHub Actions workflow when the repository has none
 ```
 
-Or just start: `paja run` on a repository whose default branch has no `.paja/checks` (nor
-`.leima/checks`) sets it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
+Or just start: `paja run` (and **Start** in Paja Desk) on a repository whose default branch has no `.paja/checks` sets
+it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
 repository's `paja/init`, never a fork's), waits for its CI as a run waits for a change's when the repository or the
 pull request has workflows (at most an hour; no check at all within 30 minutes stops it too), and merges it at the
 commit whose CI passed, then goes on to the run. Starting is your go-ahead for the setup, so nobody reviews that pull
@@ -183,7 +183,7 @@ never the default branch. Read the pull request, change what is wrong, and merge
 merged, on issues with the work label. A `paja/init` branch on `origin` with no open pull request, whether its pull
 request was closed or never opened, is replaced without `--force`: keep work you want on another branch.
 
-If `.paja/checks` (or `.leima/checks`) is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
+If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
 default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for
 agents" list and the design rules an older `paja init` wrote into it (the rest of `CLAUDE.md` is kept), and every other
 file already there is left alone. Run it once on a repository an older `paja init` set up, so its agents aren't given
@@ -325,7 +325,8 @@ one in an item it doesn't have, goes back to Mestari once with those parts liste
 sessions' spend, the second as `again`); what the second answer still leaves out is listed in the plan's `not_covered`,
 shown to you as Not covered, never dropped. `stacks` are the languages
 and frameworks the skeleton is made for, `technologies` every technology the plan uses, as `docs/plan.md` lists them.
-`show` reads the log only; without a name it shows the interview started last. If a step's agent fails (`state` is
+`show` reads the log only; without a name it shows the interview started last, as Paja Desk's New project reopens at
+it. If a step's agent fails (`state` is
 `stopped`), `paja project answer my-app` with the answers `{}` goes on. Each round and the plan are one session on the
 `interview` role, with no tools and no repository, on the host; one refused while a usage window is nearly used records
 nothing. The MCP tools `project_start`, `project_answer` and `project_show` return the same JSON.
@@ -373,14 +374,14 @@ issues it needs (a `Depends on` line of the plan's own, which counts by place in
 with the work label from `.paja/labels`; a person item with no label, so Paja never builds it, its body opening with
 "For you, not for Paja to build", then what is needed, its "Done when" and spec links but not the rules, and
 `docs/plan.md` marks it *for you*. A build item that depends on a person item
-waits in the queue (`waiting_on`) until you close that issue, which you do once the step is done; `paja work list`
-and a run that finds nothing ready tell you so; the next milestone,
+waits in the queue (`waiting_on`) until you close that issue, which you do once the step is done; its card, Paja
+Desk's Needs you notice, `paja work list` and a run that finds nothing ready tell you so; the next milestone,
 too, waits for it as for every issue of the current one. Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
 number and its URL, before the next is filed, so running it again after a failure files only what is missing and never
 one twice. Then one more work issue, "Plan: record milestone 1's issues in docs/plan.md", carries the Milestones
 section with those numbers for Mestari to write into `docs/plan.md` (`interview.plan_filed`; `--json` reports it as
-`plan_update`). Once every one is filed, the project is recorded as connected (`interview.connected`). `paja run` then
-builds them in order. A project with no interview behind it files nothing.
+`plan_update`). Once every one is filed, the project is recorded as connected (`interview.connected`). Start in Desk or
+`paja run` then builds them in order. A project with no interview behind it files nothing.
 
 The later milestones wait in the log. When every filed issue of the current milestone is closed, the next `paja run`
 (one-shot, `--every` and the factory alike), right after its sync, files the next milestone's items the same way, then
@@ -390,9 +391,12 @@ change. The issue is recorded as `interview.plan_filed`, and a milestone counts 
 issue are. Only your person items wait for you. A filing that fails is said on stderr and never stops the run; the next
 run files what is missing, the plan update included, and never one twice.
 
-Until it is added to Paja's repositories (a sync in its folder), `paja project unconnected` lists a made project,
-newest first, with its folder and the repository it was connected to (`[{name, dir, connected}]`, `connected` null
-before; one whose folder is gone is left out); the MCP tool `project_unconnected` returns the same.
+Until it is added to Paja's repositories (a sync in its folder, which Desk's Add runs after connecting), `paja project
+unconnected` lists a made project, newest first, with its folder and the repository it was connected to (`[{name, dir,
+connected}]`, `connected` null before; one whose folder is gone is left out); the MCP tool `project_unconnected`
+returns the same. Paja Desk's Repositories lists them: one not on GitHub yet marked Not on GitHub, with Connect to
+GitHub, which puts its folder in Add a repository so Add connects it; one connected but not added marked Not added,
+with Add to Repositories, which puts its folder there for Add.
 
 `--json` prints the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether
 newer commits were left for you to push (`unpushed`), the labels created, the plan's issues (`issues`: `[{number,
@@ -401,8 +405,26 @@ next steps: file an issue with `/paja:spec` (left out once the plan's issues are
 MCP tool `init` takes `connect` (and `repo`) for the same, `issues` too. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote
 is set up with plain `paja init` instead.
 
-Paja Desk, which ran the same interview without a terminal, is archived: see
-[`archive/docs/desk.md`](../archive/docs/desk.md).
+The same from Paja Desk, with no terminal: **New project** under **Repositories** is Mestari's planning interview, in
+four steps, each calling the core in Desk. **Start** asks for the name, the folder the project goes in (offered from
+the newest checkout Desk knows; the project is `<folder>/<name>`), what you are building (optional when you give a
+spec), your spec (the full path of a `.md` file) and any preferred languages, separated by commas. The name, the folder
+and the spec's path are checked as you type, the name and folder with the rules `--new` uses, so a bad name or a folder
+that is already taken is caught before anything runs. **Start planning** runs `paja project start`. **Plan** shows what
+your spec answered, folded under "Answered from your spec (N)", each answer with the line it came from and a field to
+put it your way; then the round's questions, each option a tile with Mestari's recommendation already picked, and a
+field for your own answer. **Send answers** runs `paja project answer`, and **Use your recommendations for the rest**
+sends the round with `"rest": "recommend"`; after a step that stopped, **Go on** sends `{}`. **Review plan** shows the
+plan as Mestari wrote it: what it is, under **Not covered** any part of your spec the plan still gives no place, the first version's stories, what is out of scope, each decision with who made it
+(you, your spec or Mestari) and why, the stacks, and each milestone with its goal and its items. **Send back** gives Mestari your note (`make
+--note`); **Make project** runs `paja project make`. While Mestari prepares a round or the plan, or the project is made,
+its progress lines show. **Create** then shows the folder and stacks, and **Connect to GitHub** takes the repository
+you created (`owner/name` or its URL) and runs `paja init --connect`, which files the plan's issues, listed with their
+links, then adds the project as **Add** does and picks it in the repository switcher. A failure shows the core's error.
+Closing New project, or Desk, loses nothing: it reopens at the step and round the log records (`paja project show`
+with no name), until the project is made; **Start another project** leaves that interview for a new one. A project
+you connect later goes through **Add** under **Repositories**: give its folder and, in **GitHub repository**, the
+repository you created, and Add connects it first, filing the plan's issues too.
 
 ### Generated skeletons
 
@@ -441,7 +463,7 @@ and a linter per language, each run by `.paja/checks`. `--json` prints `stack` a
 
 When a check fails, or the detection finds no check, nothing is committed: the folder stays with the files, the error
 names the check that failed (with its output) and says so, and you fix it there and commit by hand, or empty or remove
-the folder. A project made from a plan (`paja project make`) is different: its folder was empty or
+the folder. A project made from a plan (`paja project make`, Desk's Make project) is different: its folder was empty or
 missing before, so Paja empties it again (the folder stays) and the error says so; make it again, or send the plan back
 with a note first. The agent sessions (three, and one more for each fix asked for) each spend usage on the `init`
 model of `.paja/models` (the account's default here, as the new project has no such file yet). With a sandbox (`sbx`
@@ -479,7 +501,7 @@ failure says how to fix it. The report lists them part by part:
   - The sandbox: which way agents run and why. With `sbx` on `PATH` (and `PAJA_SBX` unset), it checks that
     `sbx version` and `sbx ls` work, and fails with the fix when they don't. A warning, not a failure, when there is
     no `sbx` or `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the
-    deny-list hook only. It also says whether unattended runs (`--every`, `--workers`, `--yes`, no terminal)
+    deny-list hook only. It also says whether unattended runs (Paja Desk, `--every`, `--workers`, `--yes`, no terminal)
     will be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja
     settings set unattended-host allow`. On Linux with no `sbx`, a working `bwrap` (bubblewrap, which Paja doesn't
     install) confines Vasara's checks while the agents still run as you under the hook (the report says "checks only"); a
@@ -542,8 +564,9 @@ the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check an
   not run: the sandbox and auto mode are the guard. On Linux without Docker, `bwrap` confines the checks only; see
   [`safety.md`](./safety.md).
 - **Unattended runs need one of the two.** An unattended run (`--every`, `--workers`, `--yes`, `--stop-on-stdin`, one
-  without a terminal) refuses to start without a sandbox, before it claims anything, until you allow it with `paja
-  settings set unattended-host allow`. A single run on a terminal asks you instead.
+  without a terminal, or one Paja Desk starts) refuses to start without a sandbox, before it claims anything, until you
+  allow it with `paja settings set unattended-host allow` (in Paja Desk: Settings, "Unattended runs without a
+  sandbox"). A single run on a terminal asks you instead.
 
 ## Using Paja from Claude Code
 
@@ -561,53 +584,6 @@ claude plugin install paja --marketplace eppu-peltonen/paja
 
 Inside Claude Code, `/plugin install paja --marketplace eppu-peltonen/paja` does the same. Start Claude Code from inside
 the repository's checkout, because the MCP tools work on the checkout they run in.
-
-## Checking a commit yourself: `leima check`
-
-`leima check`, run in a checkout, gives Vasara's verdict on the commit checked out without starting Paja: the structure
-rules, then each command in `.leima/checks` (or `.paja/checks`), all read from the default branch as last fetched, so a
-branch that edits them is still judged by the default branch's. It prints each check with its result and the verdict
-(`--json` for one JSON value), and exits 0 when all passed, 2 when one failed (the end of what failed on stderr) and 1 on
-any other error.
-
-```sh
-git fetch origin
-leima check                      # the commit checked out; refuses uncommitted changes
-leima check --quick              # the worktree as it stands: the structure rules and the quick checks only
-leima check --base origin/main   # judge against another branch, such as a pull request's base
-```
-
-The commands run directly in the checkout, with no sandbox: run it only where you would run the checks yourself. A full
-check that passes is stamped in the git directory (`leima/passed/<commit>` under `git rev-parse --git-common-dir`).
-In another harness, `leima hook --stop` as Claude Code's `Stop` hook runs `leima check --quick` each time a session
-wants to stop and sends it back while it fails. `docs/design/workflow.md` has the detail.
-
-### Portti in a session you start
-
-`leima init` writes all of this set-up in one step, and `leima doctor` checks that it holds:
-[Leima without the factory](./quickstart.md#leima-without-the-factory). By hand: to hold a Claude Code session you start
-yourself to the standard, register `leima hook` for every tool call and
-`leima hook --stop` for when it stops, in the repository's `.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "leima hook || exit 2", "timeout": 60 }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "leima hook --stop" }] }
-    ]
-  }
-}
-```
-
-With no arguments the hook is in open mode: it keeps the session inside the git worktree it started in, with the
-programs and protected names the standard on the default branch gives, and lets it push its own branch and open its
-pull request. `|| exit 2` blocks the call when `leima` can't start, since Claude Code lets a call through on any other
-failure; the timeout leaves room for the hook's own 20-second limit. `.claude/` is protected, so the session can't edit
-the file to drop its hook. `docs/safety.md` says what each mode allows, and what the hook notes in the git directory
-(`leima/sessions/<session id>`).
 
 ## CI
 
@@ -631,35 +607,121 @@ pull request's CI again before it lands. A repository whose CI takes longer puts
 `.paja/ci` next to `required`, for example `wait 240`; `none` takes no `wait`. `stop now` (or a second Ctrl-C) ends the
 wait at once, and the next run resumes the item.
 
-Paja Desk, the desktop app, is archived: see [`archive/docs/desk.md`](../archive/docs/desk.md).
+## Paja Desk
 
-## Settings
+Paja Desk opens big (1440×900, or the screen's size) on one repository's board, and follows the event log as it changes.
+The top bar counts what **Needs you** (amber when something waits on your answer; click it to open the first), what is
+**Running**, **Ready** and **Done**, the **Workers up**, and what was spent **Today** and **Yesterday**, and has
+**Start**, **Stop after this step**, **Stop now** and **New work**. Under it, nav buttons open the views: **Board**,
+**Factory**, **Runs / history**, **Events**, **Repositories** and **Settings**, with a repository filter on the right
+when Desk knows more than one: one repository, or **all repositories**, which adds their boards, counts and spend up
+(the Factory, Runs / history and Events views and Start wait until you pick one).
 
-Paja's settings for this computer apply to every repository and to every run. `paja settings` lists them,
-`paja settings set <key> <value>` changes one (for example `paja settings set weekly-limit 90`) and
-`paja settings reset <key>` puts it back to its default; when Paja refuses a value, the error says why.
+The **board** has five columns, **backlog**, **ready**, **needs you**, **running** and **done**, with a card per work
+item: its number and title, what holds it back, a stage bar (plan, then build or fix, checks, review and land per round:
+green done, cyan in progress, red failed, grey not started), where it runs, how long it took and what it spent.
+Escalated items whose issue is closed sit folded under **needs you**. Click a card for its detail: an item that needs
+you shows its question, the options to choose, a talk box with Mestari and an answer box, and every card shows its run.
+`paja factory board` prints the same board. Beside every view the side panel shows the **spend** today and yesterday with
+the usage windows against the limit Paja stops at (Settings, else the repository's `.paja/models`, else the default),
+the **workers** with what each is on and its last hour, and the **activity** feed of status changes.
 
-- **Usage limits** (`session-limit`, `weekly-limit`): the session limit (default 90% of the five-hour window) and the
-  weekly limit (default 95% of the seven-day window) from which Paja starts no new build until the window resets. Set,
-  they win over a repository's `window` lines in `.paja/models`; reset, those lines decide. Changing either releases a
-  pause Paja made on a usage window, also in a run already waiting.
-- **Running** (`check-every`, `unattended-host`): how often a kept-running Paja checks for new work while the queue is
-  empty (default 5 minutes), and whether unattended runs start without a sandbox: `refuse` (the default) or `allow`
-  (see [`troubleshooting.md`](./troubleshooting.md)).
-- **Notifications** (`notifications`, `push-url`): desktop notifications `auto` (only when `paja` runs in a terminal),
-  `desktop` (always) or `off`, and a push URL for your phone (see [Notifications](#notifications)). The push URL is
-  kept in Paja's event log, so it can't hold a password.
+The **factory** view shows each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and
+their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you)
+and what landed in the last 24 hours. At the bottom of the view, below the fold, **Kaava** says what every agent works
+from and why: the commit, what agents are told, what a change must pass, how work comes in and goes out, and the model
+of each agent. Each worker is a row in the **workers** box with its item, the part holding it and what it is doing,
+round, reviewers' verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click
+a row for the item's card. **Add a worker** adds a worker and each row's **−** removes one (as `paja factory workers <N>`
+does: a running factory reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready
+items, then those waiting and why, including items set `waiting` with what they wait for (they never show under needs
+you). **Runs / history** shows what left a worker, and how, and what landed; **Events** shows the latest events. You can
+file new work with **New work** (it shows the issue for approval before filing it). Keys: `b`, `f`, `e` the board,
+factory and events, `n` new work, `s` settings, `+` add a worker, `y` the first item that needs you, Escape closes a
+card. The events view's border shows Desk's version and the `paja` it found, and a line under the bar warns when the two
+differ.
+
+Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
+syncs its issues there, as `paja work sync` does, and remembers the folder), or start one from nothing with **New
+project** (see [Starting a new project](#starting-a-new-project)). For a local project with no GitHub remote yet, also
+fill in **GitHub repository** with the empty repository you created for it: Add connects the folder to it first, as
+`paja init --connect` does. For each repository:
+
+- **Check** shows `paja run --check`'s result, part by part, with the fix for each problem. Desk won't start a run
+  while a check fails.
+- **Run one item** starts `paja run --once --yes` in the checkout, and **Keep running** starts `paja run --every 5`
+  (the minutes are **Check for work every** in **Settings**).
+  It is the installed `paja`, so the run is exactly the CLI's, with its own lock and hook. Its output shows under the
+  repository and is kept in `desk/<owner>@<name>.log` in Paja's home.
+- **Stop after this step** and **Stop now** do what the first and second Ctrl-C do in a terminal. Stop now asks once
+  first, saying what it cuts off.
+- A run started in a terminal shows as running too, and Desk won't start a second one in the same repository; stop it
+  where it was started.
+- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the factory's worker count (and the same minutes).
+  A factory started in a terminal shows in the workers too, and its workers can be changed the same way.
+
+Closing Desk while its runs are going asks whether to stop them or leave them running on their own. Stopping
+ends the agent or check each run is on, and ends a run still going after 15 seconds with everything it started.
+
+### Settings
+
+**Settings** in the top bar (or `s`) holds Paja's settings for this computer; they apply to every repository and to
+runs started from Desk or a terminal. Leave a field empty for its default. **Save** closes the dialog when everything
+is saved, with a notice saying when the change applies; when Paja refuses a value, the dialog stays open with the
+reason next to the buttons.
+
+- **Usage limits:** the session limit (default 90% of the five-hour window) and the weekly limit (default 95% of the
+  seven-day window) from which Paja starts no new build until the window resets. Set, they win over a repository's
+  `window` lines in `.paja/models`; left empty, those lines decide. Changing either releases a pause Paja made on a
+  usage window, also in a run already waiting.
+- **Running:** how often a kept-running Paja checks for new work while the queue is empty (default 5 minutes), and
+  **Unattended runs without a sandbox**: `refuse` (the default) or `allow` (see
+  [`troubleshooting.md`](./troubleshooting.md)).
+- **Notifications:** desktop notifications `auto` (only when `paja` runs in a terminal), `desktop` (always, so runs
+  Desk starts show them too) or `off`, and a push URL for your phone (see [Notifications](#notifications)). The push
+  URL is kept in Paja's event log, so it can't hold a password.
+
+The same settings from a terminal: `paja settings` lists them, `paja settings set <key> <value>` changes one (for
+example `paja settings set weekly-limit 90`) and `paja settings reset <key>` puts it back to its default.
+
+### Install Paja Desk
+
+Each release also has Desk's installers, listed in the same `SHA256SUMS`. Each one carries the matching `paja`, so
+installing Desk is enough to use the CLI and the Claude Code plugin too:
+
+- **Windows:** `paja_<version>_x64-setup.exe` installs the app as **Paja** (its Start menu entry and its name under
+  Installed apps), for your user only, in `%LOCALAPPDATA%\Paja`, and puts that folder, which holds `paja.exe`, on your
+  `PATH` (uninstalling takes it off again). Installing over 0.6.0 or earlier, which was called Paja Desk, first
+  asks, then closes and uninstalls that one and takes its folder off `PATH`, keeping Desk's data; if that uninstall
+  fails, the installer stops and asks you to uninstall Paja Desk under Installed apps first. Open a new terminal to use
+  `paja`. The installer isn't signed yet, so SmartScreen may stop it: choose **More info**, then **Run anyway**. Desk uses
+  WebView2, which Windows 10 and 11 already have.
+- **Linux:** `paja_<version>_amd64.deb` installs `paja-desk` and `paja` in `/usr/bin` and the app as **Paja** in
+  your desktop's menu (`sudo apt install ./paja_<version>_amd64.deb`); it replaces the `paja-desk` package of 0.6.0
+  and earlier. The `.AppImage` runs without installing (`chmod +x` it first), but its `paja` stays inside it, so
+  install `paja` from its archive as well.
+
+### Run Desk from source
+
+From a clone of Paja:
+
+```sh
+cargo run --release -p paja-desk
+```
+
+On Linux it needs WebKitGTK's development packages first (on Debian or Ubuntu:
+`sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev`). It reads the same `PAJA_HOME` as `paja`.
 
 ## Notifications
 
 Paja tells you when an item needs your answer, a pass of `paja run --every` fails, the loop stops, a change lands with
 review findings still open, listed in its pull request, or `.paja/models` names a role this Paja doesn't know (once per
-role). Run in a terminal, it shows a desktop notification. Set `paja settings set notifications desktop` to get one
-without a terminal, or `off` to turn them off; `PAJA_NOTIFIER` overrides it for one shell: `desktop`, `none`, or a
-program of your own, which gets the title and the text as two arguments. To hear about it on your phone, put an
-`https://` URL, such as an ntfy topic, in the `push-url` setting (`paja settings set push-url <url>`), in
-`PAJA_NOTIFY` (which wins), or as the one line of `.paja/notify` on the default branch (used when neither is set);
-Paja POSTs a short text there with `curl`: the
+role). Run in a terminal, it shows a desktop notification. Set **Desktop notifications** in Paja Desk's **Settings**
+(`paja settings set notifications desktop`) to get one without a terminal, as for runs Desk starts, or `off` to turn
+them off; `PAJA_NOTIFIER` overrides it for one shell: `desktop`, `none`, or a program of your own, which gets the title
+and the text as two arguments. To hear about it on your phone, put an `https://` URL, such as an ntfy topic, in **Push
+URL** in **Settings** (`paja settings set push-url <url>`), in `PAJA_NOTIFY` (which wins), or as the one line of
+`.paja/notify` on the default branch (used when neither is set); Paja POSTs a short text there with `curl`: the
 repository, the issue's number and title (for a skipped role, the default branch and the role names from `.paja/models`,
 escaped and cut short), never the question or any local detail. A notice that can't be shown is reported once on stderr
 and the run carries on. An issue waiting for your answer also carries the `needs-answer` label of `.paja/labels`

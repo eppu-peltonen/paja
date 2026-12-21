@@ -47,11 +47,6 @@ impl Home {
         Ok(Self { root })
     }
 
-    /// Where a file made for one call (a `gh --body-file`) is written, out of the way of state.
-    pub fn tmp(&self) -> PathBuf {
-        self.root().join("tmp")
-    }
-
     pub fn root(&self) -> &Path {
         &self.root
     }

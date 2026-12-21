@@ -1,6 +1,5 @@
 /target
-/archive/target
 __pycache__/
 *.pyc
-/archive/desk/gen/
-/archive/desk/binaries/
+/desk/gen/
+/desk/binaries/

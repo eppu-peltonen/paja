@@ -1,14 +1,14 @@
 //! The safety boundary at the merge: an approved change that touches a path `.paja/boundary` on
 //! the default branch names waits for the person with its pull request open, and the person's
 //! approval lands it on the next run while the branch is still at the commit they approved.
-//! Which paths need the person is Leima's rule ([`leima::kaava::boundary_touched`]); this
+//! Which paths need the person is `decide.rs`'s rule ([`super::decide::boundary_touched`]); this
 //! asks the person and reads their answer back from the log.
 
 use anyhow::Result;
 use serde::Serialize;
 
 use super::land::{escalate_as, parked_line};
-use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene};
+use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene, BOUNDARY_FILE};
 use crate::events::Event;
 use crate::jono::{self, WorkEvent};
 use crate::run::{Approval, Escalated, Held, RunEvent};
@@ -20,9 +20,6 @@ use crate::run::{Approval, Escalated, Held, RunEvent};
 pub enum EscalationReason {
     /// The approved change touches the safety boundary: only the person's approval lands it.
     Boundary,
-    /// The approved change is high risk and its reviewers are one maker's: the owner's
-    /// approval is the second view it needs.
-    HighRisk,
     /// The run opened an environment change that touches the safety boundary: only the person's
     /// approval merges it (`environment.rs`).
     Environment,
@@ -31,11 +28,9 @@ pub enum EscalationReason {
 /// The answer that approves a held change; any other answer rejects it.
 pub(super) const APPROVE: &str = "approve";
 
-/// Hold the approved change, pushed as `judged` with CI passed on `pr`, for the person, since
-/// Leima's gate won't merge it without the owner's approval: the item is escalated with the
-/// boundary paths it touches (none for a high-risk change), the commit and the pull request
-/// (which the landing labels `needs-owner`), and the arbiter is never asked. The
-/// branch keeps the change; the worktree is freed.
+/// Hold the approved change, pushed as `judged` with CI passed on `pr`, for the person: the item
+/// is escalated with the boundary paths it touches, the commit and the pull request, and the
+/// arbiter is never asked. The branch keeps the change; the worktree is freed.
 pub(super) fn hold(
     scene: &Scene,
     state: &RunState,
@@ -56,17 +51,12 @@ pub(super) fn hold(
             findings: state.follow_ups.clone(),
         },
     };
-    let reason = if held.paths.is_empty() {
-        EscalationReason::HighRisk
-    } else {
-        EscalationReason::Boundary
-    };
     let question = question(&held);
     let happened = format!(
         "Paja built the change, Vasara's checks passed, {} reviewer(s) approved it and CI passed \
-         on {pr}, but {}.",
+         on {pr}, but it touches the safety boundary: {}.",
         held.approval.reviewers,
-        why_held(&held)
+        shown_paths(&held.paths)
     );
     let mut brief = arbiter::own_brief(item, &question, &happened, round);
     brief.options = vec![APPROVE.to_string(), "reject".to_string()];
@@ -74,49 +64,30 @@ pub(super) fn hold(
     let mut event = Escalated::new(&item.repo, item.number, round);
     event.boundary = Some(held);
     let failed = escalate_as(home, repo, item, &question, Some(&brief), event)?;
-    let what = format!("#{} waits for the person's approval", item.number);
+    let what = format!(
+        "#{} touches the safety boundary and waits for the person's approval",
+        item.number
+    );
     progress(&parked_line(&what, item.number, failed));
     Ok(RunReport::Escalated {
         number: item.number,
         question,
         rounds: round,
-        reason: Some(reason),
+        reason: Some(EscalationReason::Boundary),
     })
-}
-
-/// Why a change is held, in words.
-fn why_held(held: &Held) -> String {
-    if held.paths.is_empty() {
-        "it is high risk and its reviewers are all one maker's (Anthropic), so it needs the \
-         owner's approval"
-            .to_string()
-    } else {
-        format!(
-            "it touches the safety boundary: {}",
-            shown_paths(&held.paths)
-        )
-    }
 }
 
 /// What the person is asked about a held change.
 fn question(held: &Held) -> String {
-    let why = if held.paths.is_empty() {
-        "This change is high risk, and its reviewers are all Claude Code sessions, one maker's, \
-         so Leima's gate lands it only with the owner's approval as its second view."
-            .to_string()
-    } else {
-        format!(
-            "This change touches the safety boundary (the standard's boundary file on the \
-             default branch): {}. A change to what an agent may do lands only once a person \
-             approves it.",
-            shown_paths(&held.paths)
-        )
-    };
     format!(
-        "{why} Its reviewers approved it and the checks and CI passed on {}. Read the pull \
-         request, then answer `{APPROVE}` to land commit {} as it is, or `reject` with what \
-         should change, which the builder gets in a new round.",
-        held.pr, held.approval.commit
+        "This change touches the safety boundary ({BOUNDARY_FILE} on the default branch): {}. \
+         Its reviewers approved it and the checks and CI passed on {}, but a change to what an \
+         agent may do lands only once a person approves it. Read the pull request, then answer \
+         `{APPROVE}` to land commit {} as it is, or `reject` with what should change, which the \
+         builder gets in a new round.",
+        shown_paths(&held.paths),
+        held.pr,
+        held.approval.commit
     )
 }
 

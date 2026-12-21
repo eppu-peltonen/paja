@@ -10,32 +10,23 @@ use serde::Serialize;
 
 use crate::ahjo;
 use crate::home::Home;
-use leima::kaava::{File, Folder};
-
-/// One file Kaava shows: one of Paja's own, read by Paja, or one of the standard's, read by
-/// Leima (`leima::kaava::read`) from the folder the commit keeps it in.
-#[derive(Debug, Clone, Copy)]
-enum Shown {
-    Own(&'static str),
-    Standard(File),
-}
 
 /// The files that make up the harness, the ones `paja run` reads from the default branch, in
 /// the order Paja Desk shows them.
-const FILES: [Shown; 13] = [
-    Shown::Own("CLAUDE.md"),
-    Shown::Standard(File::Checks),
-    Shown::Standard(File::HighRisk),
-    Shown::Standard(File::Boundary),
-    Shown::Standard(File::Structure),
-    Shown::Own(crate::mestari::MODELS_FILE),
-    Shown::Standard(File::Commands),
-    Shown::Standard(File::Protected),
-    Shown::Own(crate::jono::LABELS_FILE),
-    Shown::Own(crate::jono::QUEUE_FILE),
-    Shown::Own(crate::mestari::CI_FILE),
-    Shown::Own(crate::posti::NOTIFY_FILE),
-    Shown::Own(crate::sandbox::SETUP_FILE),
+pub const FILES: [&str; 13] = [
+    "CLAUDE.md",
+    crate::mestari::CHECKS_FILE,
+    crate::mestari::HIGH_RISK_FILE,
+    crate::mestari::BOUNDARY_FILE,
+    crate::structure::STRUCTURE_FILE,
+    crate::mestari::MODELS_FILE,
+    crate::hook::COMMANDS_FILE,
+    crate::hook::PROTECTED_FILE,
+    crate::jono::LABELS_FILE,
+    crate::jono::QUEUE_FILE,
+    crate::mestari::CI_FILE,
+    crate::posti::NOTIFY_FILE,
+    crate::sandbox::SETUP_FILE,
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -137,25 +128,14 @@ fn summary_with(
         // Without a default branch every file is Paja's default, unless the checkout has an
         // origin, which says what to fetch. This read is only for that error: with no default
         // branch it reads nothing.
-        ahjo::show_on_default_branch(&ok, "CLAUDE.md")?;
+        ahjo::show_on_default_branch(&ok, FILES[0])?;
     }
-    // The standard is Leima's to read, from the same commit; Paja reads its own files.
-    let standard = match &tip {
-        Some((commit, branch)) => Some(leima::kaava::read(ok.path(), commit, branch)?),
-        None => None,
-    };
     let mut files = Vec::new();
     let mut roles = Vec::new();
     let mut models_text = None;
+    let mut boundary = Vec::new();
     let mut authors = crate::jono::Authors::default();
-    for shown in FILES {
-        let path = match shown {
-            Shown::Standard(file) => {
-                files.push(standard_file(standard.as_ref(), file));
-                continue;
-            }
-            Shown::Own(path) => path,
-        };
+    for path in FILES {
         let text = match &tip {
             Some((commit, branch)) => ahjo::show_at(ok.path(), commit, path)
                 .with_context(|| format!("reading {path} from {branch}, the default branch"))?,
@@ -166,6 +146,9 @@ fn summary_with(
             roles = text.as_deref().map(models_roles).unwrap_or_default();
             count = roles.len();
             models_text = text.clone();
+        }
+        if path == crate::mestari::BOUNDARY_FILE {
+            boundary = crate::mestari::boundary_list(text.as_deref());
         }
         if path == crate::jono::QUEUE_FILE {
             let rules = text.as_deref().map(crate::jono::QueueRules::parse);
@@ -179,7 +162,6 @@ fn summary_with(
             entries: count,
         });
     }
-    let boundary = standard.map(|kaava| kaava.boundary).unwrap_or_default();
     if let Some(name) = name {
         let chosen = crate::settings::model_choices(events, name);
         for (role, choice) in chosen {
@@ -213,23 +195,6 @@ fn summary_with(
         boundary,
         authors,
     })
-}
-
-/// `file` of the standard as Kaava shows it: where it is (in `.paja/` without a default
-/// branch), whether the commit has it, and its entries, from the list Leima read.
-fn standard_file(standard: Option<&leima::kaava::Kaava>, file: File) -> KaavaFile {
-    let Some(kaava) = standard.filter(|kaava| kaava.has(file)) else {
-        return KaavaFile {
-            path: standard.map_or_else(|| file.path_in(Folder::Paja), |kaava| kaava.path(file)),
-            present: false,
-            entries: 0,
-        };
-    };
-    KaavaFile {
-        path: kaava.path(file),
-        present: true,
-        entries: kaava.entries(file),
-    }
 }
 
 /// The shares a run judges by (`Models::window_shares`): the settings, else the file's `window`

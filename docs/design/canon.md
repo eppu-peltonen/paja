@@ -110,7 +110,7 @@ moves code?
 
 ## 9. What a machine can check, a machine checks
 
-**Rule.** A rule with a mechanical form is in `.leima/structure` or the linter, not left to judgement. A change never
+**Rule.** A rule with a mechanical form is in `.paja/structure` or the linter, not left to judgement. A change never
 suppresses a check to pass it; a rule is changed on the default branch as its own change.
 
 **Why.** A reviewer's attention is the scarcest check Paja has; spending it on what a linter can count leaves less for
@@ -157,5 +157,5 @@ rule again.
   clippy's budgets when the budgets were switched on, each with the split it needs as its reason. No function in
   `mestari/` is over the argument budget: a step takes the run's `Scene` first, and what else travels together is a
   named type (`Session`, `Account`, `Reviewing`, `Allowed`, `Resumable`). `#[expect]` fails
-  once its lint no longer fires, so fixing a function removes its attribute, and `.leima/structure` keeps the count of
+  once its lint no longer fires, so fixing a function removes its attribute, and `.paja/structure` keeps the count of
   suppressions from rising.

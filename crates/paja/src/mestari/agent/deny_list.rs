@@ -11,31 +11,11 @@ use serde_json::{json, Value};
 mod confine;
 mod stop;
 pub(super) use stop::{after_session, stop_marked, stopped_in};
-
-/// `paja hook`: the stop hook with Mestari's configuration file (`--stop <file>`), else the
-/// deny-list hook ([`leima::hook::run`]). Exits as Claude Code reads a hook's answer.
-pub fn hook(args: leima::hook::Args) -> std::process::ExitCode {
-    match &args.stop {
-        // `--stop` with no file (`leima hook --stop`'s form): there is no configuration to
-        // judge by, and a hook that let the session stop would check nothing.
-        Some(config) if config.as_os_str() == "-" => {
-            // Claude Code's input taken whole, as every hook does, so its writer never meets a
-            // pipe closed under it.
-            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut String::new());
-            eprintln!(
-                "error: `paja hook --stop` needs the configuration file Mestari wrote \
-                 (`paja hook --stop <file>`); for the quick check with no configuration, \
-                 point the Stop hook at `leima hook --stop`"
-            );
-            std::process::ExitCode::FAILURE
-        }
-        Some(config) => stop::stop_hook(config),
-        None => leima::hook::run(args),
-    }
-}
+pub use stop::{quick_commands, stop_hook, QUICK_FILE};
 
 use super::hook_binary;
 use crate::home::Home;
+use crate::mestari::read_from_base;
 
 /// Keeps stamp directory names unique within one process.
 static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -94,13 +74,14 @@ fn hook_settings_for(
     agent: &HookedAgent,
 ) -> Result<(Value, PathBuf, PathBuf)> {
     let read_only = agent.read_only;
-    let kaava = leima::kaava::read(root, base, base)?;
     let programs = match agent.programs {
-        Some(given) => given.to_vec(),
-        None if read_only => kaava.commands.reviewer,
-        None => kaava.commands.builder,
-    };
-    let protected = kaava.protected;
+        Some(given) => Ok(given.to_vec()),
+        None => read_from_base(root, base, crate::hook::COMMANDS_FILE)
+            .and_then(|text| crate::hook::Commands::parse(text.as_deref()))
+            .map(|c| if read_only { c.reviewer } else { c.builder }),
+    }?;
+    let protected = read_from_base(root, base, crate::hook::PROTECTED_FILE)
+        .and_then(|text| crate::hook::parse_protected(text.as_deref()))?;
     let allowed = Allowed {
         programs: &programs,
         protected: &protected,
@@ -246,14 +227,8 @@ pub(in crate::mestari) fn check_hook(home: &Home, root: &Path) -> Result<String>
     // Where the list can't be read (no repository, a malformed file) the Rust names stand in,
     // so the hook itself is still tried; the `protected` check reports what is wrong with it.
     let protected = crate::ahjo::untampered(home, root)
-        .and_then(|ok| {
-            Ok(match crate::ahjo::default_branch(&ok)? {
-                Some((commit, branch)) => {
-                    leima::kaava::read(ok.path(), &commit, &branch)?.protected
-                }
-                None => crate::hook::parse_protected(None)?,
-            })
-        })
+        .and_then(|ok| crate::ahjo::show_on_default_branch(&ok, crate::hook::PROTECTED_FILE))
+        .and_then(|text| crate::hook::parse_protected(text.as_deref()))
         .or_else(|_| crate::hook::parse_protected(None))?;
     let allowed = Allowed {
         programs: &[],

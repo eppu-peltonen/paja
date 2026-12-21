@@ -68,8 +68,8 @@ agents keep reporting the same problem with their environment: 2 runs reported "
 
 An agent of the run found something it needed broken or missing (a program, a file, a permission, a check) and
 reported it; the run went on as it would have. `paja work record <number>` shows each report under the step that made
-it. Fix what the report names (install the program, add it to the standard's
-`commands`, in `.leima/` or `.paja/`, fix the check), since otherwise every run pays for it. A report of `Paja's deny-list hook refused <n> commands` is
+it, and Paja Desk marks the item's card. Fix what the report names (install the program, add it to `.paja/commands`,
+fix the check), since otherwise every run pays for it. A report of `Paja's deny-list hook refused <n> commands` is
 Mestari's own: the agent kept trying commands the hook doesn't allow. The report is the agent's words and may be
 wrong; Paja never acts on it.
 
@@ -82,16 +82,16 @@ Docker Sandboxes (`sbx`) so runs are sandboxed, or let unattended runs start wit
 unattended-host allow` (in Paja Desk: Settings, "Unattended runs without a sandbox")
 ```
 
-`paja run --every`, `--workers`, `--yes`, `--stop-on-stdin` and a run without a terminal ask nobody before they
-start. Without a sandbox they stop here, before anything is claimed; a loop or a factory ends instead of trying again.
-Two ways out:
+`paja run --every`, `--workers`, `--yes`, `--stop-on-stdin`, a run without a terminal and every run Paja Desk starts
+ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a factory ends
+instead of trying again. Two ways out:
 
 - Install [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), so agents and checks run in a sandbox (see
   [`safety.md`](./safety.md)). When the error says `PAJA_SBX is off`, unset `PAJA_SBX` too: `off` keeps runs on your
   machine even with `sbx` installed.
-- Or let unattended runs start without a sandbox: `paja settings set unattended-host allow`. Agents and the code they
-  write then run directly on your computer, as you, with your files and sign-ins, without asking. `paja settings reset
-  unattended-host` takes it back.
+- Or let unattended runs start without a sandbox: `paja settings set unattended-host allow` (in Paja Desk: Settings,
+  "Unattended runs without a sandbox"). Agents and the code they write then run directly on your computer, as you, with
+  your files and sign-ins, without asking. `paja settings reset unattended-host` takes it back.
 
 A single `paja run` on a terminal still asks "Go ahead?" and starts when you answer yes. `paja run --check` says which
 it will be.
@@ -102,8 +102,8 @@ it will be.
 Paja isn't set up for this repository yet: .paja/checks isn't on main; run `paja run` (or press Start in Paja Desk), which sets it up first, or `paja init`
 ```
 
-The default branch has no `.paja/checks`, so `paja init` never ran there or its pull request was never merged. Run
-`paja run`: the run opens Paja's setup pull request, merges it once its CI passes and
+The default branch has no `.paja/checks`, so `paja init` never ran there or its pull request was never merged. Press
+**Start** in Paja Desk or run `paja run`: the run opens Paja's setup pull request, merges it once its CI passes and
 goes on (see [setup.md](./setup.md#setting-up-your-own-repository)). If the setup stops (failed CI, no CI report, a
 pull request that changes more than the setup writes, a refused merge), its error names the pull request; fix what it
 says and start again, which takes that pull request up where it is.
@@ -113,8 +113,7 @@ says and start again, which takes that pull request up where it is.
 ```
 
 Vasara's checks are read from the default branch, never from the branch under review. Put one command per line in
-the file the error names (`.leima/checks`, or `.paja/checks` when the repository has no `.leima/`) there (the
-commands Paja must run before a change may land), and merge it.
+`.paja/checks` there (the commands Paja must run before a change may land), and merge it.
 
 ### The repository has no CI
 
@@ -178,7 +177,7 @@ gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps 
   for an hour: what a run that was stopped left behind.
 - A factory admits another item only when the disk has room for one more build (4 GB), counting 4 GB as taken for
   each item started in the last 15 minutes, whose build may not show yet. Until then the item waits, and
-  `paja factory status` says it `waits for disk space`, with the free and the needed space. A factory with
+  `paja factory status` and Desk say it `waits for disk space`, with the free and the needed space. A factory with
   nothing running still admits one, after a prune, so it never stands still.
 - When a check fails on a full disk (its output says so, or less than 512 MB is free), the run doesn't send it to the
   builder and uses up no round: Paja removes what is safe to remove (build directories of gone worktrees and test
@@ -230,13 +229,12 @@ doing: the event log (`$PAJA_HOME/events.jsonl`) carries over, and a newer Paja 
 1. Stop any running `paja run`. Press Ctrl+C.
 2. Remove the worktrees Paja made (see below) while the binary is still installed.
 3. Remove the binary: `cargo uninstall paja` if you installed from source, or delete the downloaded file.
-4. Remove the plugin: `claude plugin uninstall paja`.
-5. Delete `$PAJA_HOME` (`.paja` in your user profile unless you set it). It holds the event log, the hook's copy of the
+4. Remove Paja Desk by uninstalling the app, called **Paja** (Paja Desk up to 0.6.0), the way your system uninstalls
+   apps.
+5. Remove the plugin: `claude plugin uninstall paja`.
+6. Delete `$PAJA_HOME` (`.paja` in your user profile unless you set it). It holds the event log, the hook's copy of the
    binary and the environments under `envs/`. **Deleting it loses the history**: what was queued, landed or escalated,
    and what each step spent. Keep `events.jsonl` if you may want that history later.
-
-Paja Desk, which an installed copy may still have, is archived; uninstalling it is in
-[`archive/docs/desk.md`](../archive/docs/desk.md).
 
 ### Worktrees Paja left behind
 

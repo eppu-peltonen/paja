@@ -17,6 +17,7 @@ use super::land::{land, Landing};
 use super::progress::progress;
 use super::vcs::Vcs;
 use super::{Config, Scene};
+use crate::forge::GhForge;
 use crate::home::Home;
 use crate::jono::WorkItem;
 use crate::sandbox::Disk;
@@ -128,7 +129,7 @@ impl World for Live {
 
     fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing> {
         let ok = crate::ahjo::untampered(scene.home, scene.repo)?;
-        let forge = ok.forge(scene.home);
+        let forge = GhForge::new(scene.home, &ok);
         land(scene, &forge, vcs, change)
     }
 

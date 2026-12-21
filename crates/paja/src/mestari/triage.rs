@@ -19,7 +19,7 @@ use super::progress::progress;
 use super::session::{Access, Agent, Request};
 use super::{clip, follow_ups, git, is_fatal, is_tampered, read_from_base, record, Models};
 use crate::ahjo::{self, CreateOptions};
-use crate::forge::Forge;
+use crate::forge::{Forge, GhForge};
 use crate::gh::run as run_gh;
 use crate::home::Home;
 use crate::jono;
@@ -856,7 +856,7 @@ fn triage_holding(
     let repo = repo.to_path_buf();
     let name = name.to_string();
     let ok = ahjo::untampered(home, &repo)?;
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let target = forge.settings()?;
     let branch = target.branch.as_str();
     let base = super::fetch_tip(&repo, branch).with_context(|| {

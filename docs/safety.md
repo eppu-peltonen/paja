@@ -28,14 +28,13 @@ adds to it; in the sandbox the hook does not run, and the sandbox and auto mode 
   it stops the step with an error telling you to update it.
 - **Turn caps.** Each session has `--max-turns` (80 for builders, 30 for reviewers, set per role in `.paja/models`), so
   an agent going in circles can't burn your usage.
-- **Checks come from the default branch.** The standard (`.paja/checks`, `.paja/commands` and the rest, or the same
-  files in `.leima/` when the repository keeps them there), `.paja/models` and the rest of `.paja/` are read from
-  `main`, never from the branch under review, so a change can't edit the checks that judge it.
+- **Checks come from the default branch.** `.paja/checks`, `.paja/commands`, `.paja/models` and the rest of `.paja/`
+  are read from `main`, never from the branch under review, so a change can't edit the checks that judge it.
 - **Review before landing.** A reviewer that didn't write the change must approve it, and CI must be green (high-risk
   changes need two reviewers).
 - **You approve changes to the safety boundary.** A change that touches a path `.paja/boundary` on the default branch
-  lists (in Paja, whose list is `.leima/boundary`: the hook, the sandbox, how agents start, `.leima/checks`,
-  `.leima/commands`, `.leima/high-risk`, `.leima/boundary` and `.github/`) doesn't land on its reviewers' approval alone. With CI green and before the merge,
+  lists (in Paja: the hook, the sandbox, how agents start, `.paja/checks`, `.paja/commands`, `.paja/high-risk`,
+  `.paja/boundary` and `.github/`) doesn't land on its reviewers' approval alone. With CI green and before the merge,
   the run asks you (reason `boundary`, never the arbiter), naming the files, the commit and the pull request. Read the
   pull request, then `paja work answer N approve` lands that commit on the next run, as long as nothing was added to
   the branch since; any other answer sends it back to the builder with your words. Every boundary path must be high
@@ -47,54 +46,11 @@ in your home folder). Paja detects changes to git's configuration and hooks and 
 everything such code does. `paja run --check` warns while there is no sandbox, and `paja run` says so before it starts.
 On Linux, `bwrap` closes this for the checks without Docker (see below).
 
-### The hook's two modes
-
-Portti, the deny-list hook (`leima hook`, which `paja hook` runs), has two modes.
-
-- **Sealed**, in every session Mestari starts: Mestari passes the worktree, the factory's home and the allowed programs
-  (`--root`, `--home`, `--programs`). The agent changes files only in its worktree, runs local git and the listed
-  programs, and never pushes or calls `gh`, since Mestari does those itself.
-- **Open**, in a Claude Code session you start yourself with `leima hook` registered (`docs/setup.md` has the
-  settings): no arguments. The root is the git worktree the session works in; the programs and protected names are
-  the builder's from the standard on the default branch. A session checked out on the very branch the standard is read
-  from (the local `main` of a repository with no `origin/main`) gets no bounds and every call is refused, since its own
-  commits would change its rules: start it on a branch of its own. Reads and writes are judged as in sealed mode. Besides that
-  the session may push the branch checked out to its own name on `origin` (`git push origin <branch>`, with no flags
-  but `-u`/`--set-upstream`, `-q`/`--quiet` and `-v`/`--verbose`), and run `gh pr create`, `gh pr view`, `gh pr checks`, `gh issue view` and `gh issue list` with the
-  flags each lists (no `--repo`, no `--body-file`, no `--web`; and no `--jq`/`-q` or `--template` on the read
-  commands, since `gh` evaluates them with access to the environment, so a session could read the credentials in it;
-  it filters the `--json` output with a program the commands file allows instead), and `leima land`, `check`, `status` and `review`. It
-  may not push the default branch or any other branch, force a push or delete a branch, run `gh pr merge`, `gh api` or
-  any other `gh` command, run `leima approve`, write anything under the git directory, or start `claude`, `codex` or
-  `paja`, whatever the commands file lists. A commands file that lists `gh` or `leima` is an error, since the hook
-  judges them by its own rules.
-
-In both modes the hook notes, for each call it allows that writes a file or makes a commit, one line in
-`leima/sessions/<session id>` in the git directory all worktrees share (`git rev-parse --git-common-dir`); in sealed
-mode a subagent's call is noted under the session id it carries, with its agent id. Reads are not noted. Open mode
-refuses a call with no session id, and refuses a subagent's writes and commits (a call with an `agent_id`): that a
-subagent's calls carry the session's own id is not confirmed, and if they didn't, its writes would escape the notes.
-A subagent there reads and runs commands; the main session makes the change. The notes are evidence, not a boundary: a command the hook allows (a build script,
-`cargo fmt`) can write files in ways the hook can't see, so the harness's sandbox and the review of the diff stand
-behind them. A commit is noted with the commit it was made on, and a `leima review` the hook allows is noted too and
-left a ticket for its own worktree, so the verdict names its session (a `leima review` that earned no ticket, such as
-a subagent's call in the same worktree within the minute, can still take that worktree's ticket); a review counts only from a session that wrote and committed nothing
-(`docs/design/landing.md`, When a review counts in Leima). That proves sessions were apart, not that the review was
-good: a harness that lets one session drive another could still coordinate them, and a session you fork from the
-builder's has a new id and looks clean.
-
-What the hook can't see: it judges a command's text, not what the program it starts does, so what a test or build
-script does is the sandbox's to confine. A session forked or cleared by you (`/clear`, `/branch`, `--fork-session`)
-starts a new session id, so its notes start empty; `--resume` and `--continue` keep the id. Open mode keeps what it
-needs of the standard in the git directory by the default branch's commit (`leima/standard/<commit>`), so code that can
-write the git directory, such as a test the session runs without a sandbox, could change what the next call is
-allowed.
-
 **A run nobody confirms needs a sandbox, unless you allowed it.** A single `paja run` on a terminal shows a summary with
 a "no sandbox" line and asks "Go ahead?"; your answer is your decision for that run. A run that asks nobody (`paja run
---every`, `--workers`, `--yes`, `--stop-on-stdin` or one without a terminal) refuses to start on your machine, before it
-claims anything, and its error names both ways out: install Docker Sandboxes (`sbx`), or allow it with `paja settings
-set unattended-host allow`. `PAJA_SBX=off` alone doesn't allow it; the
+--every`, `--workers`, `--yes`, `--stop-on-stdin`, one without a terminal, or one Paja Desk starts) refuses to start on
+your machine, before it claims anything, and its error names both ways out: install Docker Sandboxes (`sbx`), or allow
+it with `paja settings set unattended-host allow` (in Paja Desk: Settings). `PAJA_SBX=off` alone doesn't allow it; the
 setting does, and the event log records when you set it. A factory decides once, for its workers and its daily triage.
 Each `run.started` of a run nobody confirmed records `unattended: true`.
 
@@ -263,13 +219,6 @@ request and a status check required, force pushes and deletion blocked, and rele
 the one Paja reviews. Required approvals stay at zero, since agents review and no person would be there to approve.
 [`setup.md`](./setup.md#protect-the-default-branch-and-the-release-tags) lists the rules; `paja run --check` warns
 while they are missing.
-
-Where GitHub can't protect the branch (a private repository on a free plan has no branch rules), `leima land` is the
-gate that still holds against agents: in a session, the hook allows `leima land` and refuses every other way to merge
-(`gh pr merge`, `gh api`, a push to the default branch, a forced push or a deleted branch), so a session finishes its
-own work only when the head commit has what the standard requires. It does not hold against you: you can always merge
-by hand, and that is intended. Without branch rules a token that can write the repository can still push straight to
-it from outside a session, so keep such tokens off the machines agents run on.
 
 ## Stopping and undoing
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::{ok, warning, Check, Name, Part};
 use crate::ahjo::Untampered;
-use crate::forge::{BranchRead, BranchRules, Forge};
+use crate::forge::{BranchRead, BranchRules, Forge, GhForge};
 use crate::home::Home;
 
 mod tags;
@@ -19,7 +19,7 @@ const LIMIT: Duration = Duration::from_secs(20);
 /// The branch and tag checks for the repository at `ok`, whose default branch is `branch`. No
 /// tag check when the repository has no release tags.
 pub(super) fn checks(home: &Home, ok: &Untampered, branch: &str) -> Vec<Check> {
-    checks_from(&ok.forge(home).within(Some(LIMIT)), branch)
+    checks_from(&GhForge::new(home, ok).within(Some(LIMIT)), branch)
 }
 
 /// The branch check when no branch name is known, so GitHub can't be asked about its rules.

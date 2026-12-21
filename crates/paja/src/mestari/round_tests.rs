@@ -74,7 +74,6 @@ fn config() -> Config {
         ci_wait: 1,
         checks: vec!["cargo test".to_string()],
         structure: Vec::new(),
-        structure_file: ".paja/structure".into(),
         high_risk: Vec::new(),
         boundary: Vec::new(),
         models: Models::default(),
@@ -296,7 +295,6 @@ impl Table {
         let gate = Gate {
             checks: &config.checks,
             structure: &config.structure,
-            structure_file: &config.structure_file,
             branch: &config.target.branch,
         };
         let to_build = Allowed {
@@ -498,33 +496,5 @@ fn a_change_held_past_five_rounds_by_a_conflict_round_lands_once_approved() {
     let report = table.run(&agent, &vcs, &bench, true).unwrap();
     assert_eq!(landed_in(&report), 6);
     assert!(agent.agent.asked().is_empty());
-    assert_eq!(*bench.landed.borrow(), [built]);
-}
-
-#[test]
-fn the_person_s_approval_of_a_held_change_is_kept_as_the_owner_s() {
-    let table = table();
-    let vcs = FakeVcs::new(BASE);
-    let built = vcs.commit(&["src/config.rs"]);
-    let (repo, number) = ("acme/app", 9);
-    let held = |paths: Vec<&str>| {
-        json!({
-            "repo": repo, "number": number, "rounds": 1,
-            "boundary": {
-                "paths": paths, "pr": "u/1", "base": BASE,
-                "approval": {"reviewed": built, "commit": built, "reviewers": 2, "findings": []},
-            },
-        })
-    };
-    table.append(crate::run::EV_ESCALATED, held(vec!["src/config.rs"]));
-    table.append(
-        crate::jono::EV_ANSWERED,
-        json!({ "repo": repo, "number": number, "answer": "approve" }),
-    );
-    let agent = Working::new(&vcs, Vec::new());
-    let bench = Bench::default();
-    table.run(&agent, &vcs, &bench, true).unwrap();
-    // Of the change and of its boundary change, where `leima land` counts them.
-    assert_eq!(vcs.owner_approvals(), [(built.clone(), true)]);
     assert_eq!(*bench.landed.borrow(), [built]);
 }

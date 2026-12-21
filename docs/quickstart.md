@@ -6,10 +6,28 @@ can do on your machine, and how to limit and undo it.
 
 ## 1. Install
 
-You need Git, the GitHub CLI (`gh`), Claude Code and the `paja` binary. [`setup.md`](./setup.md#install-a-release)
-installs them from a release on Windows and Linux, checking each download against the release's `SHA256SUMS`, or
-builds Paja from source. Paja Desk, the desktop app whose installer also carried `paja`, is archived: see
-[`archive/docs/desk.md`](../archive/docs/desk.md). Check with:
+You need Git, the GitHub CLI (`gh`), Claude Code and Paja. Paja comes either with Paja Desk's installer, which also
+puts the `paja` command on your `PATH`, or as the `paja` binary alone.
+
+**Windows**, in PowerShell:
+
+```powershell
+winget install Git.Git GitHub.cli
+irm https://claude.ai/install.ps1 | iex
+```
+
+Then run Desk's installer, `paja_<version>_x64-setup.exe` from the
+[latest release](https://github.com/eppu-peltonen/paja/releases/latest), and open a new PowerShell window. Windows
+may stop the unsigned installer: choose **More info**, then **Run anyway**.
+
+**Linux** (Debian or Ubuntu): install Git, the GitHub CLI and Claude Code, then Desk's package, which puts `paja` in
+`/usr/bin`:
+
+```sh
+sudo apt install ./paja_<version>_amd64.deb
+```
+
+To install only the `paja` binary (no Desk), or to build from source, see [`setup.md`](./setup.md). Check with:
 
 ```sh
 paja --version
@@ -82,7 +100,8 @@ one in any of three ways:
 
 - In Claude Code, with the plugin installed (`claude plugin install paja --marketplace eppu-peltonen/paja`): talk
   through what you want, then `/paja:spec` writes the issue and shows it to you before filing it.
-- From a terminal: `paja work draft "<what you want>"`, then `paja work file`.
+- In Paja Desk: **New work**: say what you want in a few words and press **Write spec**, edit the spec it drafts, then
+  review and file. From a terminal: `paja work draft "<what you want>"`, then `paja work file`.
 - On GitHub: a new issue with the `factory` label.
 
 A good issue names the goal, what done looks like, and what is out of scope, and is small enough for one pull
@@ -130,14 +149,16 @@ landed, or escalated with a question.
 
 When a run can't decide something (reviewers disagree, five rounds weren't enough, or the issue needs a decision),
 Paja escalates: it asks on the issue, labels it so it stands out, and Posti tells you: a desktop notification when
-`paja` runs in a terminal (`paja settings set notifications desktop` gets one without), or a push URL such as an
-ntfy topic for your phone (`paja settings set push-url <url>`); see [Notifications](./setup.md#notifications). Answer
-in either of two ways, and the item goes back in the queue with your answer:
+`paja` runs in a terminal (**Desktop notifications** in Paja Desk's **Settings** gets one without), or a push URL
+such as an ntfy topic for your phone (**Push URL** in **Settings**); see
+[Notifications](./setup.md#notifications). Answer in any of three ways, and the item goes back in the queue with your
+answer:
 
+- In Paja Desk, in the item's answer box under **Waiting on you**.
 - In Claude Code, with `/paja:answer`.
 - In a terminal: `paja work answer <number> "<your answer>"`.
 
-Not sure what to answer? Talk it through with Mestari first, with
+Not sure what to answer? Talk it through with Mestari first, in the item's talk box in Paja Desk or with
 `paja work discuss <number> "<question, or what Paja should do>"`. Mestari replies, and when you say what to do it
 writes the answer for you to confirm.
 
@@ -147,10 +168,11 @@ writes the answer for you to confirm.
 paja run --every 5
 ```
 
-This takes the next item after each one, and checks for new issues every five minutes while the queue is empty.
-Ctrl-C once stops after the current step; twice stops at once. `paja settings` shows the usage limits (by default Paja
-starts no new build once 90% of the session window or 95% of a weekly window is used), how often a kept-running Paja
-checks for work, and its notifications.
+This takes the next item after each one, and checks for new issues every five minutes while the queue is empty. Paja
+Desk does the same with **Repositories**, then **Keep running**, and shows the queue, the run in progress and
+what waits on you. Ctrl-C once stops after the current step; twice stops at once. Desk's **Settings** holds the
+usage limits (by default Paja starts no new build once 90% of the session window or 95% of a weekly window is used),
+how often a kept-running Paja checks for work, and its notifications; `paja settings` shows the same.
 
 `paja work list` shows each item's status and what its runs spent, and `/paja:status` in Claude Code summarises the
 queue, with today's usage. `paja usage` (`--item <number>`, `--since <YYYY-MM-DD>`, `--json`; MCP tool `usage`) reads
@@ -158,39 +180,3 @@ the recorded steps back: per item the rounds, steps by role and model, tokens, t
 per day and overall, and the median and 90th percentile per landed item. Steps whose usage couldn't be read are
 counted as unknown, never as zero. Before leaving Paja running on its own, read [`safety.md`](./safety.md) again, and
 see [`troubleshooting.md`](./troubleshooting.md) when something goes wrong.
-
-## Leima without the factory
-
-Leima holds a repository to its standard in Claude Code sessions you start yourself, with no `paja` command. Put
-`leima` from a release (it is in the same archive as `paja`) on your `PATH`, then in a checkout of the default branch:
-
-```sh
-leima init
-```
-
-It makes the branch `leima/init` and writes only what is missing, so a second run changes nothing:
-
-- the standard in `.leima/` (or nothing when `.paja/` already holds one): the checks and quick checks for the stack it
-  recognises (Rust, Node, Python, Go, .NET), a structure budget, the protected names, the programs a session may run,
-  and high-risk and boundary lists that start with the standard itself, `.claude/` and `.github/`. For a stack it
-  doesn't recognise it leaves the commands for you to fill in, and says so;
-- `.claude/settings.json`: `leima hook || exit 2` before each tool call and `leima hook --stop` when a session stops,
-  added to what the file holds;
-- `.github/workflows/leima.yml`: one job, with no condition, that installs this release's `leima` and runs `leima check`
-  on every pull request;
-- a section in `CLAUDE.md` (or `AGENTS.md`): changes land with `leima land`, and what `leima status` shows.
-
-Each file's first line says what reads it. `leima init` commits and pushes nothing: review the files, commit them on
-`leima/init`, open a pull request and merge it. From then on a session works on its own branch, `leima check` judges
-its commit, a session that wrote nothing reviews it with `leima review`, and `leima land` merges the pull request once
-`leima status` shows it has what it needs.
-
-`leima doctor` checks that the set-up holds on the default branch, and exits 2 when a part doesn't: the standard
-parses, the hook is registered and passes its self-test in open mode, the settings and workflows are high risk, the CI
-job runs `leima check` on pull requests with no condition, and whether GitHub protects the default branch (when it
-doesn't, or can't be read, the hook is the gate: a note, not a failure). `--json` prints each part's finding and fix.
-
-To go from an idea to a landed change the same way each time, install Leima's skills (Taito) with
-`claude plugin install leima --marketplace eppu-peltonen/paja` and start with its `setup` skill, which runs
-`leima init` and explains what `leima doctor` finds. [`workflow.md`](./workflow.md) shows the steps (`setup`, `plan`, `build`,
-`review`, `land`), which of them need a new session and why, and what you approve yourself.

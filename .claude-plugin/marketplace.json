@@ -8,11 +8,6 @@
       "name": "paja",
       "source": "./plugin",
       "description": "Paja's core as MCP tools, plus /paja:status, /paja:answer and /paja:spec."
-    },
-    {
-      "name": "leima",
-      "source": "./plugin-leima",
-      "description": "Taito: skills that take work from an idea to a landed change with Leima (setup, plan, build, review, land)."
     }
   ]
 }

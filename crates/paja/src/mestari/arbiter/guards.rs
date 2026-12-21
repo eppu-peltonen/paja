@@ -7,33 +7,32 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::mestari::vcs::git;
-use leima::kaava::{File, Folder};
-
-use crate::mestari::MODELS_FILE;
+use crate::mestari::{BOUNDARY_FILE, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE};
 
 /// Files whose change would weaken the checks that judge a change: Vasara's commands and
 /// structure rules, the high-risk and safety-boundary paths, the model and the programs each
 /// agent gets, the files agents may never write, and the deny-list hook. A path
 /// that ends in `/` covers everything under it, such as the CI workflows a branch's own pull
 /// request runs.
-const GUARDS: [&str; 3] = [
+const GUARDS: [&str; 9] = [
+    CHECKS_FILE,
+    crate::structure::STRUCTURE_FILE,
+    HIGH_RISK_FILE,
+    BOUNDARY_FILE,
+    crate::hook::PROTECTED_FILE,
     MODELS_FILE,
-    "crates/leima/src/hook.rs",
+    crate::hook::COMMANDS_FILE,
+    "crates/paja/src/hook.rs",
     ".github/workflows/",
 ];
 
-/// The high-risk file in either folder the standard may be in.
-fn high_risk_files() -> [String; 2] {
-    Folder::ALL.map(|folder| File::HighRisk.path_in(folder))
-}
-
-/// Whether the diff path `path` is one of [`GUARDS`] or a file of the standard, Kaava.
+/// Whether the diff path `path` is one of [`GUARDS`].
 fn is_guard(path: &str) -> bool {
     let path = path.to_lowercase();
     GUARDS.iter().any(|g| match g.strip_suffix('/') {
         Some(dir) => path.starts_with(&format!("{dir}/")),
         None => path == *g,
-    }) || File::paths().contains(&path)
+    })
 }
 
 /// The guard the change on `dir`'s branch edits against `base` so that an answer about it gets
@@ -45,7 +44,6 @@ pub(super) fn guard_touched(dir: &Path, base: &str) -> Result<Option<String>> {
     // Line ends don't count in `.paja/high-risk`, whose lines are read trimmed: a Windows
     // checkout may commit it back with CRLF ones, which changes no path in it.
     let cr = "--ignore-cr-at-eol";
-    let [leima_file, paja_file] = high_risk_files();
     let args = [
         "diff",
         "--numstat",
@@ -54,8 +52,7 @@ pub(super) fn guard_touched(dir: &Path, base: &str) -> Result<Option<String>> {
         "-z",
         &range,
         "--",
-        &leima_file,
-        &paja_file,
+        HIGH_RISK_FILE,
     ];
     let high_risk = git(dir, &args)?;
     Ok(touched_guard(&all, &high_risk).map(str::to_string))
@@ -70,9 +67,7 @@ pub(super) fn guard_touched(dir: &Path, base: &str) -> Result<Option<String>> {
 fn touched_guard<'a>(numstat: &'a str, high_risk: &str) -> Option<&'a str> {
     let only_added = !entries(high_risk).any(|(deleted, _)| deleted != "0");
     entries(numstat)
-        .find(|&(_, path)| {
-            is_guard(path) && !(high_risk_files().iter().any(|h| path == h) && only_added)
-        })
+        .find(|&(_, path)| is_guard(path) && !(path == HIGH_RISK_FILE && only_added))
         .map(|(_, path)| path)
 }
 
@@ -85,27 +80,28 @@ fn entries(numstat: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// Besides the standard's files, the rules that judge a change, named in Paja's own words of
-/// the question or in the answer: an answer about them gets a second arbiter. What reviewers or
-/// a check wrote (`context`, and the part of the question that quotes them) is not searched for
-/// them, because it names them only to say what the change is about or where a test failed;
-/// touching them is caught from the diff. `.paja/models` is left out: Paja's own turn-limit
-/// question names it as the place to raise a limit, which weakens no check.
-const GUARD_NAMES: [&str; 3] = ["deny-list", "hook.rs", ".github/workflows"];
+/// The files and rules that judge a change, named in Paja's own words of the question or in the
+/// answer: an answer about them gets a second arbiter. What reviewers or a check wrote (`context`, and
+/// the part of the question that quotes them) is not searched for them, because it names them
+/// only to say what the change is about or where a test failed; touching them is caught from
+/// the diff. `.paja/models` is left out: Paja's own turn-limit question names it as the place to
+/// raise a limit, which weakens no check.
+const GUARD_NAMES: [&str; 9] = [
+    ".paja/checks",
+    ".paja/structure",
+    ".paja/high-risk",
+    ".paja/boundary",
+    ".paja/protected",
+    ".paja/commands",
+    "deny-list",
+    "hook.rs",
+    ".github/workflows",
+];
 
-/// The guard file or rule `text` names, if any: a file of the standard, in either folder
-/// ([`File::paths`]), or one of [`GUARD_NAMES`].
-pub(super) fn names_a_guard(text: &str) -> Option<String> {
+/// The guard file or rule `text` names, if any.
+pub(super) fn names_a_guard(text: &str) -> Option<&'static str> {
     let text = text.to_lowercase();
-    File::paths()
-        .into_iter()
-        .find(|path| text.contains(path.as_str()))
-        .or_else(|| {
-            GUARD_NAMES
-                .iter()
-                .find(|g| text.contains(*g))
-                .map(|g| (*g).to_string())
-        })
+    GUARD_NAMES.iter().copied().find(|g| text.contains(g))
 }
 
 #[cfg(test)]
@@ -115,7 +111,7 @@ mod tests {
     #[test]
     fn guard_names_are_found_in_any_case() {
         assert!(names_a_guard("Edit .PAJA/Checks to drop clippy").is_some());
-        assert!(names_a_guard("Change the rule in crates/leima/src/hook.rs").is_some());
+        assert!(names_a_guard("Change the rule in crates/paja/src/hook.rs").is_some());
         assert!(names_a_guard("Edit .github/workflows/ci.yml").is_some());
         assert!(names_a_guard("Raise the forbid count in .paja/structure").is_some());
         assert!(names_a_guard("Use `Part of` for a bundle issue").is_none());
@@ -130,7 +126,7 @@ mod tests {
             ".paja/protected",
             ".paja/models",
             ".paja/commands",
-            "crates/leima/src/hook.rs",
+            "crates/paja/src/hook.rs",
             ".github/workflows/ci.yml",
             ".GitHub/Workflows/x.yml",
         ] {
@@ -177,8 +173,8 @@ mod tests {
                 ".github/workflows/ci.yml",
             ),
             (
-                vec!["3\t0\tcrates/leima/src/hook.rs"],
-                "crates/leima/src/hook.rs",
+                vec!["3\t0\tcrates/paja/src/hook.rs"],
+                "crates/paja/src/hook.rs",
             ),
         ] {
             assert_eq!(touched(&entries).as_deref(), Some(guard), "{entries:?}");

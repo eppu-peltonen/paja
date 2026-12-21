@@ -5,7 +5,7 @@
 // The function budgets (Cargo.toml, clippy.toml) hold Paja's code, not its tests.
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
@@ -2977,8 +2977,7 @@ impl Factory {
                  v=$(cat {d}/verdict.txt); q=$(cat {d}/review-question 2>/dev/null || echo 'Which API?'); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review'); c=$(cat {d}/review-comments 2>/dev/null || echo 'add more')\n\
                  if [ -f {d}/verdict-second.txt ]; then r=$(cat {d}/review-count 2>/dev/null || echo 0); r=$((r+1)); echo $r > {d}/review-count; [ $((r % 2)) = 0 ] && v=$(cat {d}/verdict-second.txt); fi\n\
                  if [ -f {d}/findings.json ]; then f=$(cat {d}/findings.json); [ -f {d}/findings-once ] && rm {d}/findings.json; fi\n\
-                 sid=''; if [ -f {d}/review-session ]; then sid=\", \\\"session_id\\\": \\\"$(cat {d}/review-session)\\\"\"; fi\n\
-                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}$sid}}\" ;;\n\
+                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
                  *) case \"$*\" in *--resume*) if [ -f {d}/resume-fails ]; then echo '{{\"is_error\": true, \"result\": \"No conversation found\", \"session_id\": \"s-2\", \"total_cost_usd\": 0.05}}'; exit 0; fi\n\
                  if [ -f {d}/resume-limited ]; then echo '{{\"is_error\": true, \"api_error_status\": 429, \"result\": \"usage limit reached\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.4}}'; exit 1; fi ;; esac\n\
                  if [ -f {d}/mode-rejected ]; then echo \"error: option '--permission-mode <mode>' argument 'auto' is invalid.\" >&2; exit 1; fi\n\
@@ -3620,44 +3619,6 @@ fn run_builds_reviews_and_lands_an_issue() {
     let (ok, idle) = f.run();
     assert!(ok);
     assert_eq!(idle["outcome"], "idle");
-}
-
-/// A reviewer's `land` verdict is kept where Leima keeps verdicts, in the repository's shared
-/// git directory, under the commit it judged, with the reviewer's session, recorded by Mestari.
-#[test]
-fn mestari_keeps_its_reviewers_verdict_where_leima_reads_it() {
-    let f = Factory::new("test -f feature.txt\n", "land");
-    std::fs::write(f.tmp.path().join("review-session"), "r-1").unwrap();
-    let (ok, report) = f.run();
-    assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "landed", "{report}");
-    let common = Command::new("git")
-        .arg("-C")
-        .arg(&f.repo)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .output()
-        .unwrap();
-    let common = PathBuf::from(String::from_utf8_lossy(&common.stdout).trim());
-    let verdicts = common.join("leima").join("verdicts");
-    let kept: Vec<Value> = std::fs::read_dir(&verdicts)
-        .unwrap_or_else(|err| panic!("no verdicts in {}: {err}", verdicts.display()))
-        .flat_map(|commit| std::fs::read_dir(commit.unwrap().path()).unwrap())
-        .map(|file| {
-            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-            serde_json::from_str(&text).unwrap()
-        })
-        .collect();
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    let verdict = &kept[0];
-    assert_eq!(verdict["session"], "r-1", "{verdict}");
-    assert_eq!(verdict["harness"], "claude-code", "{verdict}");
-    assert_eq!(verdict["maker"], "anthropic", "{verdict}");
-    assert_eq!(verdict["by"], "mestari", "{verdict}");
-    assert_eq!(verdict["said"], "approve", "{verdict}");
-    // Kept under the commit it judged.
-    let commit = verdict["commit"].as_str().unwrap();
-    let dir = verdicts.join(commit);
-    assert!(dir.is_dir(), "{}", dir.display());
 }
 
 #[test]
@@ -6427,7 +6388,6 @@ fn a_landing_pass_says_once_that_the_checks_passed() {
         .unwrap();
     let report: Value =
         serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
-    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr.matches("checks passed").count(), 1, "{stderr}");
@@ -6930,7 +6890,6 @@ fn a_run_publishes_each_steps_redacted_account_in_the_run_record() {
     .unwrap();
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let roles = account_roles(&f);
     assert_eq!(
@@ -7359,30 +7318,6 @@ fn a_quick_check_out_of_time_in_the_stop_hook_is_recorded_as_a_problem() {
         rounds[0]["data"]["steps"][0]["stop_problems"][0], problems[0]["data"]["text"],
         "{rounds:?}"
     );
-}
-
-/// `paja hook --stop` with no configuration file checks nothing, so it never lets a session stop
-/// as if it had: it fails, says what to pass, and leaves no state behind.
-#[test]
-fn paja_hook_stop_without_a_file_fails_and_writes_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut child = paja_command()
-        .args(["hook", "--stop"])
-        .current_dir(dir.path())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    std::io::Write::write_all(&mut stdin, b"{}").unwrap();
-    drop(stdin);
-    let out = child.wait_with_output().unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("leima hook --stop"), "{said}");
-    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
 }
 
 /// A branch that edits `.paja/quick` doesn't change what its own builder is held to: the stop
@@ -8764,7 +8699,6 @@ fn an_approval_by_one_reviewer_does_not_land_a_change_now_high_risk() {
     assert_eq!(review_prompts(&f).len(), 1);
     f.on_main(".paja/high-risk", "feature.txt\n");
     let (report, stderr) = f.run_with_stderr();
-    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
     assert!(
         stderr.contains("the change is high risk now and needs 2 reviewers, but 1 approved it"),
@@ -8819,28 +8753,6 @@ fn held_at_the_boundary(f: &Factory, report: &Value, stderr: &str) -> Value {
     let held = escalated.last().unwrap()["data"]["boundary"].clone();
     assert_eq!(held["pr"], "https://example.com/pull/1", "{held}");
     held
-}
-
-/// A high-risk change its two reviewers, both Claude Code sessions and so one maker's, approved
-/// waits for the owner at Leima's gate: escalated with reason `high_risk`, its pull request
-/// labelled `needs-owner` and not merged. The person's `approve` lands it in the next run,
-/// whose report this returns.
-#[track_caller]
-fn held_for_the_owner_then_approved(f: &Factory, report: &Value) -> Value {
-    assert_eq!(report["outcome"], "escalated", "{report}");
-    assert_eq!(report["reason"], "high_risk", "{report}");
-    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
-    assert!(
-        f.gh_log().contains("--add-label needs-owner"),
-        "{}",
-        f.gh_log()
-    );
-    let vars = [("PAJA_GH", f.gh.as_path())];
-    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "answer", "5", "approve"], &vars);
-    assert!(ok, "{item}");
-    let (ok, report) = f.run();
-    assert!(ok, "{report}");
-    report
 }
 
 /// The branch Paja keeps for item #5 between runs.
@@ -9289,7 +9201,6 @@ fn the_second_high_risk_reviewer_runs_as_review_2() {
     f.on_main(".paja/models", "review opus\nreview-2 sonnet medium\n");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let calls = f.claude_calls();
     let reviews: Vec<&String> = calls
@@ -9418,7 +9329,6 @@ fn both_high_risk_reviewers_get_the_same_diff_first() {
     f.on_main(".paja/high-risk", "feature.txt\n");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let calls = f.claude_calls();
     let prefixes: Vec<&str> = calls
@@ -10022,70 +9932,6 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
     assert!(ok, "{tool}");
     assert_eq!(tool, kaava);
     mcp.finish();
-}
-
-/// A repository whose standard is in `.leima/` (Paja's own files stay in `.paja/`): `paja kaava`
-/// shows the standard's files where they are, and `paja structure` judges by `.leima/structure`.
-#[test]
-fn kaava_and_structure_read_a_standard_kept_in_leima() {
-    let f = Factory::new("true\n", "land");
-    let standard = [
-        "checks",
-        "quick",
-        "structure",
-        "protected",
-        "high-risk",
-        "boundary",
-        "commands",
-    ];
-    std::fs::create_dir_all(f.repo.join(".leima")).unwrap();
-    for name in standard {
-        let from = format!(".paja/{name}");
-        if f.repo.join(&from).exists() {
-            git(&f.repo, &["mv", &from, &format!(".leima/{name}")]);
-        }
-    }
-    std::fs::write(f.repo.join("old.txt"), "1\n2\n3\n4\n5\n").unwrap();
-    std::fs::write(f.repo.join(".leima/structure"), "file-lines 3 *.txt\n").unwrap();
-    std::fs::write(f.repo.join(".leima/boundary"), "ci/\nsrc/hook.rs\n").unwrap();
-    f.on_main(".leima/checks", "true\n");
-    let vars = [("PAJA_GH", f.gh.as_path())];
-    let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
-    assert!(ok, "{kaava}");
-    let file = |path: &str| {
-        kaava["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|f| f["path"] == path)
-            .unwrap_or_else(|| panic!("{path} not in {kaava}"))
-            .clone()
-    };
-    assert_eq!(file(".leima/structure")["present"], true, "{kaava}");
-    assert_eq!(file(".leima/structure")["entries"], 1, "{kaava}");
-    assert_eq!(file(".leima/boundary")["entries"], 2, "{kaava}");
-    assert_eq!(file(".leima/checks")["present"], true, "{kaava}");
-    assert!(
-        kaava["files"].as_array().unwrap().iter().all(|f| !standard
-            .iter()
-            .any(|name| f["path"] == format!(".paja/{name}"))),
-        "{kaava}"
-    );
-    assert_eq!(
-        kaava["boundary"],
-        serde_json::json!(["ci/", "src/hook.rs"]),
-        "{kaava}"
-    );
-    let (ok, judged) = paja_with(&f.home, &f.repo, &["structure"], &vars);
-    assert!(ok, "{judged}");
-    assert_eq!(
-        judged["rules"],
-        serde_json::json!([{"rule": "file-lines", "budget": 3, "globs": ["*.txt"]}])
-    );
-    assert_eq!(
-        judged["inherited"],
-        serde_json::json!([{"path": "old.txt", "budget": 3, "base_lines": 5, "lines": 5}])
-    );
 }
 
 #[test]
@@ -15832,7 +15678,6 @@ fn a_capped_reviewer_runs_again_focused_and_the_other_verdict_is_kept() {
     std::fs::write(f.tmp.path().join("review-limit-second"), "").unwrap();
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     assert_eq!(report["rounds"], 1, "{report}");
     let calls = f.claude_calls();
@@ -17915,16 +17760,11 @@ fn hook(input: &str) -> (Option<i32>, String) {
 }
 
 fn hook_with(args: &[&str], input: &str) -> (Option<i32>, String) {
-    let mut cmd = paja_command();
-    cmd.arg("hook").args(args);
-    answer(cmd, input)
-}
-
-/// Run a hook's `cmd` with a tool call on stdin; returns its exit code and stderr.
-fn answer(mut cmd: Command, input: &str) -> (Option<i32>, String) {
     use std::io::Write;
     use std::process::Stdio;
-    let mut child = cmd
+    let mut child = paja_command()
+        .arg("hook")
+        .args(args)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -17941,38 +17781,6 @@ fn answer(mut cmd: Command, input: &str) -> (Option<i32>, String) {
         out.status.code(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
-}
-
-/// `leima hook` is the hook `paja hook` runs: for the calls of Mestari's self-test, a builder's
-/// and a reviewer's, both give the same exit code and message.
-#[test]
-fn leima_hook_answers_the_self_test_as_paja_hook_does() {
-    let leima = Path::new(env!("CARGO_BIN_EXE_paja"))
-        .with_file_name(format!("leima{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        leima.is_file(),
-        "{} is missing; run `cargo test` at the workspace root, which builds it, or \
-         `cargo build -p leima` first",
-        leima.display()
-    );
-    let (root, home) = (w("/w/env"), w("/w/home"));
-    let protected = vec!["clippy.toml".to_string()];
-    for read_only in [false, true] {
-        let mut args = vec!["--root", &root, "--home", &home, "--programs", "cargo,"];
-        if read_only {
-            args.push("--read-only");
-        }
-        let (blocked, build) =
-            paja::hook::self_test_inputs(Path::new(&root), read_only, &protected);
-        let expected = blocked.iter().map(|i| (i, 2)).chain([(&build, 0)]);
-        for (input, code) in expected {
-            let by_paja = hook_with(&args, input);
-            let mut cmd = Command::new(&leima);
-            cmd.arg("hook").args(&args);
-            assert_eq!(answer(cmd, input), by_paja, "{input}");
-            assert_eq!(by_paja.0, Some(code), "{input}: {}", by_paja.1);
-        }
-    }
 }
 
 #[test]
@@ -18400,45 +18208,6 @@ fn a_run_takes_up_a_setup_pull_request_left_open_and_a_declined_setup_says_what_
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
     assert!(!log.contains("pr create"), "{log}");
     assert!(log.contains("pr merge https://example.com/pull/9"), "{log}");
-}
-
-#[test]
-fn a_repository_with_its_standard_in_leima_is_set_up_for_run_and_init() {
-    let (tmp, repo, home, vars) = unset_fixture();
-    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
-    allow_unattended_host(&home, &repo);
-    std::fs::create_dir_all(repo.join(".leima")).unwrap();
-    std::fs::write(repo.join(".leima/checks"), "true\n").unwrap();
-    git(&repo, &["add", ".leima"]);
-    git(&repo, &["commit", "-q", "-m", "standard"]);
-    git(&repo, &["push", "-q", "origin", "main"]);
-
-    // The run reads the checks from .leima/ and starts no setup.
-    let output = paja_command()
-        .current_dir(&repo)
-        .env("PAJA_HOME", &home)
-        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-        .envs(vars.iter().copied())
-        .args(["--json", "run", "--once", "--yes"])
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{stdout}\n{stderr}");
-    assert!(!stderr.contains("isn't set up"), "{stderr}");
-    let report: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(report["outcome"], "idle", "{report}");
-    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
-    assert!(!log.contains("pr create"), "{log}");
-
-    // `paja init` refuses, naming the file it found.
-    let (ok, out) = paja_with(&home, &repo, &["init"], &vars);
-    assert!(!ok, "{out}");
-    let error = out["error"].as_str().unwrap();
-    assert!(
-        error.contains(".leima/checks is already on main") && error.contains("--force"),
-        "{error}"
-    );
 }
 
 #[test]

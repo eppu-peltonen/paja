@@ -25,8 +25,6 @@ use crate::run::{
     EV_STARTED,
 };
 pub(super) use crate::run::{EV_LANDING, EV_MERGING, OLD_LANDING, OLD_MERGING};
-/// How landing names a merge method to the person: "merges into main, by squash".
-pub(super) use leima::land::record::by;
 
 /// An event's kind with the turn-to-land events under their current names, so a log written
 /// before the rename reads the same.
@@ -258,10 +256,6 @@ pub(super) fn land(
         ControlFlow::Break(landing) => return Ok(landing),
     };
     if held {
-        // The gate's label for a change that waits for the owner, as `leima land` puts it.
-        if let Some(number) = pr.rsplit('/').next().and_then(|n| n.parse().ok()) {
-            let _ = forge.add_label(number, &leima::land::needs_owner_label());
-        }
         return Ok(Landing::Held(pr));
     }
     // Free the worktree first: gh deletes the local branch too, which git refuses while a
@@ -281,6 +275,15 @@ fn merge_method(target: &RepoSettings, repo: &str) -> Result<MergeMethod, Landin
             option: None,
         })
     })
+}
+
+/// How landing names a merge method to the person: "merges into main, by squash".
+pub(super) fn by(method: MergeMethod) -> &'static str {
+    match method {
+        MergeMethod::Squash => "by squash",
+        MergeMethod::Rebase => "by rebase",
+        MergeMethod::Merge => "by a merge commit",
+    }
 }
 
 /// Push `judged` as the environment's branch under a lease on what origin has, and record it.

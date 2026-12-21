@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::ahjo::Untampered;
 use crate::events::Event;
 pub(crate) use crate::forge::Outside;
-use crate::forge::{Forge, NewLabel, Thread as View};
+use crate::forge::{Forge, GhForge, NewLabel, Thread as View};
 use crate::home::{Home, RunLock};
 use crate::run::{RunEvent, StepUsage};
 
@@ -728,7 +728,7 @@ pub fn repo_name_within(
         );
     }
     match crate::ahjo::untampered(home, path) {
-        Ok(ok) => ok.forge(home).within(limit).repo_name(),
+        Ok(ok) => GhForge::new(home, &ok).within(limit).repo_name(),
         // gh runs git, which a tampered configuration could abuse, so Paja asks it nothing
         // there. The queue stays readable (and an item can still be set) under the repository
         // the stop recorded.
@@ -942,7 +942,7 @@ pub fn claim_for_run_on(
     let wanted = |item: &WorkItem| only.is_none_or(|n| n == item.number);
     let ok = crate::ahjo::untampered(home, checkout)?;
     let labels = Labels::of_default_branch(&ok)?;
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let (me, ready) = {
         let lock = home.lock()?;
         let log = home.events();
@@ -1149,7 +1149,7 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
     let me = factory_id(home)?;
     let ok = crate::ahjo::untampered(home, checkout)?;
     let labels = Labels::of_default_branch(&ok)?;
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let now = now_secs();
     renew_on(&forge, &labels, number, &me, now)?;
     let mine = Claim {
@@ -1240,7 +1240,7 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
             Freeing::Own => Some(factory_id(home)?),
             Freeing::Every => factory_of(&home.events().read_all()?),
         };
-        let forge = ok.forge(home);
+        let forge = GhForge::new(home, &ok);
         let stays = free_on(
             &forge,
             &labels,
@@ -1458,7 +1458,7 @@ pub fn sync_with(
         Some(rules) => *rules,
         None => QueueRules::of_default_branch(&ok)?,
     };
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let (name, top) = (forge.repo_name()?, checkout_top(repo)?);
     // Before anything is imported under the new name, so a renamed repository's items carry on.
     let renamed = repos::record_renames(home, &forge, &name, &top)?;
@@ -2126,7 +2126,7 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     }
     // gh runs git in the checkout to find its GitHub repository.
     let ok = crate::ahjo::untampered(home, repo)?;
-    let forge = ok.forge(home);
+    let forge = GhForge::new(home, &ok);
     let name = forge.repo_name()?;
     let item = {
         let lock = home.lock()?;
@@ -2288,7 +2288,7 @@ fn relabel(
 ) -> Result<String> {
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = pick(Labels::of_default_branch(&ok)?);
-    change(&ok.forge(home), &label)?;
+    change(&GhForge::new(home, &ok), &label)?;
     Ok(label)
 }
 
@@ -2315,7 +2315,7 @@ pub fn file(home: &Home, repo: &Path, title: &str, body: &str) -> Result<Filed> 
     }
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.work;
-    let url = ok.forge(home).open_issue(Some(&label), title, body)?;
+    let url = GhForge::new(home, &ok).open_issue(Some(&label), title, body)?;
     Ok(Filed { url })
 }
 
@@ -2324,7 +2324,7 @@ pub fn file(home: &Home, repo: &Path, title: &str, body: &str) -> Result<Filed> 
 /// that fails and a closed issue are errors that name the issue and what to do.
 pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Outside> {
     let ok = crate::ahjo::untampered(home, repo)?;
-    let issue = ok.forge(home).issue(number).with_context(|| {
+    let issue = GhForge::new(home, &ok).issue(number).with_context(|| {
         format!(
             "reading issue #{number} to draft a spec from it; check that #{number} is an issue \
              of this repository and that `gh auth status` is signed in"

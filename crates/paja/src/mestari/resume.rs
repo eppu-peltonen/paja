@@ -82,7 +82,7 @@ pub(super) fn resume(
     Ok(state)
 }
 
-/// A change the person approved when it was held goes on to land without being built or
+/// A change the person approved at the safety boundary goes on to land without being built or
 /// reviewed again, on the condition an earlier approval holds by: the branch is still at the very
 /// commit approved, untouched since. True when it does; when the branch moved, the approval is
 /// void and the run starts over.
@@ -93,25 +93,19 @@ fn approved_by_person(state: &mut RunState, ctx: &ItemRun) -> Result<bool> {
         return Ok(false);
     };
     let commit = held.approval.commit.clone();
-    let at = if held.paths.is_empty() {
-        ""
-    } else {
-        " at the safety boundary"
-    };
     if !(ctx.kept && untouched_at(ctx.vcs, &commit)?) {
         progress(&format!(
-            "#{number}: the person approved {}{at}, but the branch moved \
+            "#{number}: the person approved {} at the safety boundary, but the branch moved \
              since, so the approval no longer holds; starting a new round",
             short(&commit)
         ));
         return Ok(false);
     }
     progress(&format!(
-        "#{number}: the person approved {}{at}; landing it without building \
+        "#{number}: the person approved {} at the safety boundary; landing it without building \
          or reviewing it again",
         short(&commit)
     ));
-    ctx.vcs.approve_as_owner(&commit, !held.paths.is_empty())?;
     // It lands in the round it was held in, so the run's record and the round cap go on.
     state.start = round.max(1);
     state.merge_rounds = held.merge_rounds;

@@ -34,13 +34,11 @@ pub(super) fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then 
             back(round, verdict, failure, state)
         }
         Checks::Passed {
-            need,
+            risky,
             rewritten,
             boundary,
         } => {
-            state.need = need;
-            state.risky = need != leima::review::Need::Standard;
-            state.owner = false;
+            state.risky = risky;
             state.boundary = boundary;
             // The person's approval goes with the review's: taken here, used only with it.
             let by_person = std::mem::take(&mut state.person_approved);
@@ -63,10 +61,10 @@ pub(super) fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then 
             match state.approval.take() {
                 Some(approval) => {
                     state.tell("the review already approved this change; skipping it");
-                    if by_person {
-                        state.tell("the person approved it; landing it");
-                        // Their approval holds for this landing, a wait for late CI included.
-                        state.owner = true;
+                    if by_person && !state.boundary.is_empty() {
+                        state.tell("the person approved it at the safety boundary; landing it");
+                        // Nothing is left to ask in this landing, a wait for late CI included.
+                        state.boundary.clear();
                     }
                     state.follow_ups = approval.findings;
                     to_land(state, None)

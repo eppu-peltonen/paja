@@ -366,7 +366,7 @@ fn a_re_review_judges_the_fix() {
     let mut fix = state();
     fix.prior = Some(prior("old1"));
     let passed = Checks::Passed {
-        need: leima::review::Need::Standard,
+        risky: false,
         rewritten: false,
         boundary: Vec::new(),
     };
@@ -380,7 +380,7 @@ fn a_re_review_judges_the_fix_except_high_risk() {
     let mut risky = state();
     risky.prior = Some(prior("old1"));
     let passed = Checks::Passed {
-        need: leima::review::Need::HighRisk,
+        risky: true,
         rewritten: false,
         boundary: Vec::new(),
     };
@@ -394,7 +394,7 @@ fn a_re_review_judges_the_fix_unless_it_merged_or_rewrote_history() {
     let mut rewritten = state();
     rewritten.prior = Some(prior("old1"));
     let passed = Checks::Passed {
-        need: leima::review::Need::Standard,
+        risky: false,
         rewritten: true,
         boundary: Vec::new(),
     };
@@ -462,7 +462,7 @@ fn an_approval_from_a_stopped_run_lands_without_another_review() {
     let mut resumed = state();
     resumed.approval = Some(approval(1));
     let passed = Checks::Passed {
-        need: leima::review::Need::Standard,
+        risky: false,
         rewritten: false,
         boundary: Vec::new(),
     };
@@ -472,7 +472,7 @@ fn an_approval_from_a_stopped_run_lands_without_another_review() {
     let mut fewer = state();
     fewer.approval = Some(approval(1));
     let passed = Checks::Passed {
-        need: leima::review::Need::HighRisk,
+        risky: true,
         rewritten: false,
         boundary: Vec::new(),
     };

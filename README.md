@@ -8,16 +8,11 @@ Paja (Finnish: *workshop, forge*) runs on your own machine, on Windows or Linux,
 for a new project and for one you already have, and it builds itself: the issues labelled `paja` in this repository
 are its own work queue.
 
-**Where Paja is heading:** it is being refocused on Leima, the part that holds a repository's standard whichever agent
-or person wrote the change, with the factory to be kept aside in `archive/`. The reasons and the decisions are in the
-[charter](docs/design/leima.md). Paja Desk, the desktop app, is the first part archived: it is kept in
-[`archive/desk`](archive/README.md) and no longer built or released.
-
-**0.12.0 is the last release with the factory;** the [charter](docs/design/leima.md) says what follows it.
+![Paja Desk's board: work items in columns from backlog to done, two workers running, the spend and each worker's activity on the right](docs/images/desk-board.png)
 
 ## How it works
 
-1. **You write an issue.** A few words are enough: `paja work draft` (or `/paja:spec` in Claude Code) turns them into a
+1. **You write an issue.** A few words are enough: Paja Desk's *New work* (or `paja work draft`) turns them into a
    spec with acceptance criteria for you to approve. Giving an issue the work label puts it in the queue.
 2. **Paja plans and builds it.** Each item gets its own git worktree with its own ports, and a Claude Code agent
    writes the change there. Several workers can build different items at once, kept apart by the files each will touch.
@@ -33,23 +28,26 @@ or person wrote the change, with the factory to be kept aside in `archive/`. The
 Every step is recorded in an append-only event log, and each item's pull request carries its run record: the steps,
 the checks, the review rounds and what they found.
 
+![Paja Desk's factory view: the queue, environments, builders, checks, questions for you and landed changes as stations, with the workers' table below](docs/images/desk-factory.png)
+
 ## Quick start
 
 You need Git, the GitHub CLI (`gh`) and Claude Code, signed in. Then:
 
-1. Install `paja` from the [latest release](https://github.com/eppu-peltonen/paja/releases/latest), as
-   [setup](docs/setup.md#install-a-release) shows for Windows and Linux.
+1. Install the Paja app (Paja Desk) from the [latest release](https://github.com/eppu-peltonen/paja/releases/latest)
+   (`paja_<version>_x64-setup.exe` on Windows, the `.deb` on Linux). It also puts the `paja` command on your
+   `PATH`.
 2. In your repository's checkout, run `paja init`. It detects the stack and opens one pull request with Paja's files;
    merge it.
-3. Write an issue with the work label (`factory`, unless `.paja/labels` names another), and run `paja run` in the
-   checkout.
+3. Write an issue with the work label (`factory`, unless `.paja/labels` names another), add the repository in Paja
+   Desk and press **Start**.
 
 The [quickstart](docs/quickstart.md) walks through each step, including the first run. Before that run, read
 [what agents can do on your machine](docs/safety.md) and how to limit and undo it.
 
 ## From the command line
 
-Every command takes `--json`:
+Everything Desk does is also a command, and every command takes `--json`:
 
 ```sh
 paja run --check                 # check that a run can start, with the fix for each problem
