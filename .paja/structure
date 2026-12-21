@@ -9,6 +9,8 @@ file-lines 600 crates/paja/src/** crates/leima/src/**
 # Every agent session Mestari starts is given all of CLAUDE.md: it holds only what the code can't
 # show, and the map of the source tree is docs/design/architecture.md's.
 file-lines 140 CLAUDE.md
+# A Taito skill is one screen of instructions; its format reference goes in a second file beside it.
+file-lines 50 plugin-leima/skills/*/SKILL.md
 
 # forbid <path glob> [!<path glob>...] <regex> -- <what to do instead>
 # Counts the lines the regex matches, a line at a time, in the files the first glob matches and

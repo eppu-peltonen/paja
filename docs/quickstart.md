@@ -189,3 +189,8 @@ its commit, a session that wrote nothing reviews it with `leima review`, and `le
 parses, the hook is registered and passes its self-test in open mode, the settings and workflows are high risk, the CI
 job runs `leima check` on pull requests with no condition, and whether GitHub protects the default branch (when it
 doesn't, or can't be read, the hook is the gate: a note, not a failure). `--json` prints each part's finding and fix.
+
+To go from an idea to a landed change the same way each time, install Leima's skills (Taito) with
+`claude plugin install leima --marketplace eppu-peltonen/paja` and start with its `setup` skill, which runs
+`leima init` and explains what `leima doctor` finds. [`workflow.md`](./workflow.md) shows the steps (`setup`, `plan`, `build`,
+`review`, `land`), which of them need a new session and why, and what you approve yourself.
